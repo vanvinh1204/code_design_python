@@ -24,13 +24,14 @@ from pydantic_settings import BaseSettings
 from core_kit.utils.dpapi import DpapiError, dpapi_decrypt, dpapi_encrypt, is_dpapi
 
 # Khóa đánh dấu trong `json_schema_extra` của field
-USER_EDITABLE_KEY: str = "user_editable"
+_USER_EDITABLE_KEY: str = "user_editable"
 
 # Dùng: `Field(default=..., json_schema_extra=USER_EDITABLE)`
-USER_EDITABLE: dict[str, Any] = {USER_EDITABLE_KEY: True}
+USER_EDITABLE: dict[str, Any] = {_USER_EDITABLE_KEY: True}
 
-# Field `user_editable` có tên chứa các từ này phải là `SecretStr`
-_SECRET_NAME_PARTS: tuple[str, ...] = ("secret", "password", "token", "key")
+# Field `user_editable` có tên field (tách theo `_`) chứa một đoạn đúng bằng các từ này
+# phải là `SecretStr`: `api_key` bị bắt, `keyboard_layout` / `hotkey` thì không
+_SECRET_NAME_PARTS: frozenset[str] = frozenset({"secret", "password", "token", "key"})
 
 
 class OverrideError(ValueError):
@@ -64,16 +65,20 @@ class _FieldSpec:
 def is_user_editable(info: FieldInfo) -> bool:
     """`True` nếu field được đánh dấu `user_editable` qua `json_schema_extra`."""
     extra = info.json_schema_extra
-    return isinstance(extra, dict) and extra.get(USER_EDITABLE_KEY) is True
+    return isinstance(extra, dict) and extra.get(_USER_EDITABLE_KEY) is True
 
 
 def _is_secret(annotation: Any) -> bool:
-    """`SecretStr`, kể cả `SecretStr | None` / `Optional[SecretStr]`."""
-    if annotation is SecretStr:
-        return True
-    if get_origin(annotation) in (Union, types.UnionType):
+    """`SecretStr` hoặc lớp con, kể cả `SecretStr | None` / `Optional[SecretStr]`."""
+    origin = get_origin(annotation)
+    if origin in (Union, types.UnionType):
         return any(_is_secret(arg) for arg in get_args(annotation))
-    return False
+    # `origin is None` loại kiểu generic như `list[int]` (Python 3.10 coi là `type`)
+    return (
+        origin is None
+        and isinstance(annotation, type)
+        and issubclass(annotation, SecretStr)
+    )
 
 
 def _alias_names(alias: str | AliasPath | AliasChoices) -> list[str]:
@@ -112,8 +117,13 @@ def _field_specs(settings_cls: type[BaseSettings]) -> Iterator[_FieldSpec]:
         )
 
 
+def _looks_secret(name: str) -> bool:
+    """Tên field có một đoạn (tách theo `_`, chữ thường) đúng bằng từ trong `_SECRET_NAME_PARTS`."""
+    return not _SECRET_NAME_PARTS.isdisjoint(name.lower().split("_"))
+
+
 def _check_settings_cls(settings_cls: type[BaseSettings]) -> list[_FieldSpec]:
-    """Từ chối lớp `Settings` khai báo field `user_editable` sai (gọi ở cả hai hàm, kể cả `raw` rỗng)."""
+    """Từ chối lớp `Settings` khai báo field `user_editable` sai."""
     specs = list(_field_specs(settings_cls))
     infos = settings_cls.model_fields
     for spec in specs:
@@ -124,8 +134,7 @@ def _check_settings_cls(settings_cls: type[BaseSettings]) -> list[_FieldSpec]:
                 f"Field user_editable '{settings_cls.__name__}.{spec.name}' phải có mặc định "
                 "(chưa có giá trị hợp lý thì để None)."
             )
-        names = [spec.name.lower(), *(n.lower() for n in spec.env_names)]
-        if not spec.secret and any(p in n for n in names for p in _SECRET_NAME_PARTS):
+        if not spec.secret and _looks_secret(spec.name):
             raise OverrideError(
                 f"Field user_editable '{settings_cls.__name__}.{spec.name}' có tên giống bí mật "
                 "nhưng không phải SecretStr; khai báo lại kiểu SecretStr."
@@ -133,10 +142,15 @@ def _check_settings_cls(settings_cls: type[BaseSettings]) -> list[_FieldSpec]:
     return specs
 
 
-def _key_index(
-    settings_cls: type[BaseSettings], specs: list[_FieldSpec]
+def _field_lookup(
+    settings_cls: type[BaseSettings],
 ) -> Callable[[str], _FieldSpec | None]:
-    """Hàm tra khóa `raw` → field, so như pydantic-settings (mặc định không phân biệt hoa thường)."""
+    """Kiểm lớp `Settings` rồi trả hàm tra khóa `raw` → field.
+
+    Gọi ở cả hai hàm công khai, nên lớp khai báo sai bị từ chối kể cả khi `raw` rỗng. Khóa so
+    như pydantic-settings so tên biến môi trường (mặc định không phân biệt hoa thường).
+    """
+    specs = _check_settings_cls(settings_cls)
     case_sensitive = bool(settings_cls.model_config.get("case_sensitive", False))
 
     def norm(key: str) -> str:
@@ -170,12 +184,13 @@ def resolve_overrides(
     `decrypt` mặc định là `dpapi_decrypt`; test truyền hàm giả để chạy ngoài Windows. Hàm giả
     báo hỏng bằng `DpapiError`.
 
-    Ném `OverrideError` nếu lớp có field `user_editable` bắt buộc, hoặc có tên giống bí mật
-    (`secret`, `password`, `token`, `key`) mà không phải `SecretStr`, kể cả khi `raw` rỗng.
+    Ném `OverrideError` nếu lớp có field `user_editable` bắt buộc, hoặc có tên field giống bí mật
+    mà không phải `SecretStr`, kể cả khi `raw` rỗng. Tên field (không xét `env_prefix`, alias)
+    tách theo `_` giống bí mật khi có một đoạn đúng bằng `secret`, `password`, `token` hoặc
+    `key`: `api_key` bị từ chối, `keyboard_layout` / `hotkey` thì không.
     Không tự log; cảnh báo không bao giờ chứa giá trị.
     """
-    specs = _check_settings_cls(settings_cls)
-    lookup = _key_index(settings_cls, specs)
+    lookup = _field_lookup(settings_cls)
     result = OverrideResult()
     seen: dict[str, str] = {}
 
@@ -234,8 +249,7 @@ def encode_override(
     (muốn về mặc định thì xóa khóa khỏi `config/`), hoặc khi lớp khai báo field `user_editable`
     sai như mô tả ở `resolve_overrides`.
     """
-    specs = _check_settings_cls(settings_cls)
-    spec = _key_index(settings_cls, specs)(key)
+    spec = _field_lookup(settings_cls)(key)
     if spec is None:
         raise OverrideError(
             f"Khóa '{key}' không khớp field nào của {settings_cls.__name__}."

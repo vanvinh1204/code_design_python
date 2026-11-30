@@ -30,9 +30,10 @@ class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", c_uint32), ("pbData", c_void_p)]
 
 
-def _call(protect: bool, data: bytes) -> bytes:
-    """Gọi `CryptProtectData` / `CryptUnprotectData`, giải phóng bộ nhớ trả về bằng `LocalFree`.
+def _crypt(fn_name: str, action: str, data: bytes) -> bytes:
+    """Gọi hàm `crypt32` tên `fn_name`, giải phóng bộ nhớ trả về bằng `LocalFree`.
 
+    `CryptProtectData` và `CryptUnprotectData` cùng chữ ký; `action` chỉ dùng trong thông điệp lỗi.
     Ngoài Windows ném `DpapiError` ngay lúc gọi (import module vẫn được trên mọi nền).
     """
     if sys.platform != "win32":
@@ -43,7 +44,7 @@ def _call(protect: bool, data: bytes) -> bytes:
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     blob_p = ctypes.POINTER(_DataBlob)
-    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    fn = getattr(crypt32, fn_name)
     # (pDataIn, szDataDescr, pOptionalEntropy, pvReserved, pPromptStruct, dwFlags, pDataOut)
     fn.argtypes = [blob_p, c_void_p, blob_p, c_void_p, c_void_p, c_uint32, blob_p]
     fn.restype = ctypes.c_int
@@ -57,13 +58,22 @@ def _call(protect: bool, data: bytes) -> bytes:
     if not fn(
         ctypes.byref(blob_in), None, None, None, None, flags, ctypes.byref(blob_out)
     ):
-        action = "mã hóa" if protect else "giải mã"
         code = ctypes.get_last_error()
         raise DpapiError(f"DPAPI từ chối {action} (mã lỗi Windows {code}).")
     try:
         return ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
         kernel32.LocalFree(blob_out.pbData)
+
+
+def _protect(data: bytes) -> bytes:
+    """`CryptProtectData` phạm vi CurrentUser."""
+    return _crypt("CryptProtectData", "mã hóa", data)
+
+
+def _unprotect(data: bytes) -> bytes:
+    """`CryptUnprotectData`; dữ liệu khác user / máy hoặc bị sửa → `DpapiError`."""
+    return _crypt("CryptUnprotectData", "giải mã", data)
 
 
 def is_dpapi(value: object) -> bool:
@@ -73,7 +83,7 @@ def is_dpapi(value: object) -> bool:
 
 def dpapi_encrypt(text: str) -> str:
     """Mã hóa `text` bằng DPAPI CurrentUser, trả `dpapi:<base64>`."""
-    protected = _call(True, text.encode("utf-8"))
+    protected = _protect(text.encode("utf-8"))
     return DPAPI_PREFIX + base64.b64encode(protected).decode("ascii")
 
 
@@ -91,7 +101,7 @@ def dpapi_decrypt(value: str) -> str:
         raise DpapiError("Giá trị dpapi: không phải base64 hợp lệ.") from None
     if not protected:
         raise DpapiError("Giá trị dpapi: rỗng.")
-    plain = _call(False, protected)
+    plain = _unprotect(protected)
     try:
         return plain.decode("utf-8")
     except UnicodeDecodeError:

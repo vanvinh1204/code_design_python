@@ -4,6 +4,7 @@ import base64
 import sys
 
 import pytest
+from corekit_fakes import windows_only
 
 from core_kit.utils import (
     DPAPI_PREFIX,
@@ -11,10 +12,6 @@ from core_kit.utils import (
     dpapi_decrypt,
     dpapi_encrypt,
     is_dpapi,
-)
-
-windows_only = pytest.mark.skipif(
-    sys.platform != "win32", reason="DPAPI chỉ có trên Windows"
 )
 
 

@@ -5,10 +5,10 @@ DPAPI được thay bằng hàm giả qua tham số `encrypt` / `decrypt` để 
 """
 
 import base64
-import sys
 from pathlib import Path
 
 import pytest
+from corekit_fakes import windows_only
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import SettingsConfigDict
 
@@ -21,10 +21,6 @@ from core_kit.config import (
     resolve_overrides,
 )
 from core_kit.utils import DPAPI_PREFIX, DpapiError
-
-windows_only = pytest.mark.skipif(
-    sys.platform != "win32", reason="DPAPI chỉ có trên Windows"
-)
 
 SECRET = "Mật khẩu bí mật 123"
 
@@ -226,6 +222,69 @@ def test_bad_settings_class_rejected_by_both_functions(settings_cls):
     )
     with pytest.raises(OverrideError):
         encode_override(settings_cls, key.upper(), "x", encrypt=fake_encrypt)
+
+
+def test_secret_name_check_uses_field_name_segments():
+    class ApiKeySettings(BaseAppSettings):
+        api_key: str = Field(default="", json_schema_extra=USER_EDITABLE)
+
+    with pytest.raises(OverrideError):
+        resolve_overrides(ApiKeySettings, {})
+
+    class NotSecretSettings(BaseAppSettings):
+        keyboard_layout: str = Field(default="vi", json_schema_extra=USER_EDITABLE)
+        hotkey: str = Field(default="F9", json_schema_extra=USER_EDITABLE)
+        monkey_count: int = Field(default=0, json_schema_extra=USER_EDITABLE)
+
+    result = resolve_overrides(NotSecretSettings, {"HOTKEY": "F10"})
+    assert result.values == {"hotkey": "F10"}
+    assert encode_override(NotSecretSettings, "MONKEY_COUNT", 3) == "3"
+
+
+def test_secret_name_check_ignores_env_prefix():
+    class KeypadSettings(BaseAppSettings):
+        model_config = SettingsConfigDict(env_prefix="KEYPAD_")
+        server_url: str = Field(default="d", json_schema_extra=USER_EDITABLE)
+
+    result = resolve_overrides(KeypadSettings, {})
+    assert result.values == {}
+    assert result.warnings == []
+
+
+# ---------- lớp con của SecretStr ----------
+
+
+class MySecretStr(SecretStr):
+    pass
+
+
+class SubclassSecretSettings(BaseAppSettings):
+    db_password: MySecretStr | None = Field(
+        default=None, json_schema_extra=USER_EDITABLE
+    )
+
+
+def test_secretstr_subclass_is_treated_as_secret():
+    encoded = encode_override(
+        SubclassSecretSettings,
+        "DB_PASSWORD",
+        MySecretStr(SECRET),
+        encrypt=fake_encrypt,
+    )
+    assert encoded.startswith(DPAPI_PREFIX)
+    assert "**********" not in fake_decrypt(encoded)
+    assert fake_decrypt(encoded) == SECRET
+
+    plain = resolve_overrides(
+        SubclassSecretSettings, {"DB_PASSWORD": SECRET}, decrypt=fake_decrypt
+    )
+    assert plain.values == {}
+
+    result = resolve_overrides(
+        SubclassSecretSettings, {"DB_PASSWORD": encoded}, decrypt=fake_decrypt
+    )
+    assert result.values == {"db_password": SECRET}
+    assert result.warnings == []
 
 
 # ---------- DPAPI thật ----------
