@@ -9,6 +9,9 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- `core_kit.utils.dpapi_encrypt(text)` / `dpapi_decrypt(value)` / `is_dpapi(value)`, hằng `DPAPI_PREFIX = "dpapi:"` và lỗi `DpapiError`: mã hóa bí mật người dùng nhập bằng Windows DPAPI phạm vi CurrentUser (cờ `CRYPTPROTECT_UI_FORBIDDEN`), lưu dạng `dpapi:<base64>`, chỉ đúng user Windows đó trên đúng máy đó giải được. Gọi `crypt32.dll` qua `ctypes`, không thêm phụ thuộc. Tiền tố sai, base64 hỏng hay DPAPI từ chối đều ném `DpapiError`, thông điệp không chứa giá trị; import được trên mọi nền, gọi ngoài Windows thì báo lỗi lúc gọi.
+
 ---
 
 ## [0.4.0] - 2026-11-12

@@ -202,6 +202,22 @@ db_file = data_dir() / "app.sqlite"    # Data Dir: dữ liệu sinh lúc chạy 
 
 `data_dir()` trả về biến môi trường `DATA_DIR` nếu được đặt (tự tạo thư mục nếu chưa có), không thì bằng `app_dir()`. Nhờ vậy chạy dev (`uv run main.py`), chạy exe tay hay chạy dưới Windows service (NSSM đặt `DATA_DIR=%ProgramData%\<service>`) đều một đường code. `setup_logger` của `core_kit.logger` mặc định ghi vào `data_dir() / "logs"`; truyền đường dẫn tuyệt đối thì giữ nguyên.
 
+Mã hóa bí mật người dùng nhập bằng Windows DPAPI (`core_kit.utils`), dùng cho bí mật lưu trong `QSettings` của app desktop:
+
+```python
+from core_kit.utils import DpapiError, dpapi_decrypt, dpapi_encrypt, is_dpapi
+
+stored = dpapi_encrypt("mật khẩu")   # -> "dpapi:AQAAANCMnd8B..."
+assert is_dpapi(stored)
+
+try:
+    password = dpapi_decrypt(stored)
+except DpapiError:
+    password = None  # khác user/máy, cài lại Windows, sửa tay: rơi về .env và nhắc nhập lại
+```
+
+Giá trị `dpapi:` mã hóa bằng DPAPI phạm vi CurrentUser, chỉ đúng user Windows đó trên đúng máy đó giải được (khác `enc:` của mục 2.8 vốn giải được trên mọi máy). Gọi `crypt32.dll` qua `ctypes`, không thêm phụ thuộc. Mọi lỗi (tiền tố sai, base64 hỏng, DPAPI từ chối) đều là `DpapiError` với thông điệp không chứa giá trị. Module import được trên mọi nền; gọi ngoài Windows thì ném `DpapiError` ngay lúc gọi.
+
 ### 2.7. Router GET /health cho app server (`core_kit.web`)
 
 Cần extra `web` (`fastapi`). `make_health_router(version)` trả về `APIRouter` có `GET /health` → `200 {"status": "ok", "version": "<version>"}`; đây là hợp đồng mà công cụ vận hành (`nssm_manager`) gọi để biết web còn trả lời và đang chạy bản nào. Router không tự gắn vào app, không kiểm tra DB hay dịch vụ phụ thuộc và không cần xác thực — app gắn một dòng trong `entrypoints/api/`:
