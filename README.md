@@ -57,6 +57,32 @@ settings = AppSettings()
 print(settings.database_url) # Chuỗi đã được giải mã sẵn sàng kết nối CSDL
 ```
 
+**Giá trị ghi đè cho app desktop** (`resolve_overrides` / `encode_override`): người dùng sửa cấu hình trong cửa sổ Cài đặt, app lưu vào nhóm `config/` của `QSettings` với tên khóa giống hệt tên biến `.env`. Thứ tự ưu tiên: Giá trị ghi đè > `.env` / biến môi trường > mặc định của field. Chỉ field đánh dấu `user_editable` mới nhận ghi đè; bí mật khai báo `SecretStr` và lưu dạng `dpapi:` (xem mục 2.6).
+
+```python
+from pydantic import Field, SecretStr
+from core_kit.config import USER_EDITABLE, BaseAppSettings, encode_override, resolve_overrides
+
+class Settings(BaseAppSettings):
+    server_url: str = Field(default="http://localhost:8000", json_schema_extra=USER_EDITABLE)
+    login_password: SecretStr | None = Field(default=None, json_schema_extra=USER_EDITABLE)
+
+# Ghi (adapter QSettings): field SecretStr tự mã hóa dpapi:, field thường thành str
+qs.setValue("config/LOGIN_PASSWORD", encode_override(Settings, "LOGIN_PASSWORD", "mật khẩu"))
+
+# Đọc (app.py): raw = nhóm config/ đọc thành dict {"SERVER_URL": "...", ...}
+result = resolve_overrides(Settings, raw)
+for w in result.warnings:          # hàm không tự log; cảnh báo không chứa giá trị
+    logger.warning(w)
+settings = Settings(**result.values)
+result.unreadable_secrets          # tên field có dpapi: hỏng -> UI báo "hãy nhập lại"
+```
+
+- Khóa so với field như pydantic-settings so biến môi trường: không phân biệt hoa thường (trừ `case_sensitive=True`), tôn trọng `env_prefix` và `alias` / `validation_alias` (chuỗi, `AliasChoices`, `AliasPath` một cấp). Không hỗ trợ khóa của model lồng (`env_nested_delimiter`).
+- Khóa không khớp field hoặc field không `user_editable` → bỏ, cảnh báo. Field `SecretStr` không có tiền tố `dpapi:` → bỏ, cảnh báo; `dpapi:` không giải mã được → bỏ, cảnh báo, tên field vào `unreadable_secrets`. Không tự xóa giá trị hỏng; app luôn khởi động được từ `.env`.
+- Cả hai hàm ném `OverrideError` khi lớp có field `user_editable` không có mặc định (dùng `None` nếu chưa có giá trị hợp lý), hoặc có tên chứa `secret` / `password` / `token` / `key` mà không phải `SecretStr`. `encode_override` cũng ném lỗi với khóa không `user_editable` và với `None` (khôi phục mặc định = xóa khóa khỏi `config/`).
+- Hàm thuần, không phụ thuộc PySide6. Test thay DPAPI bằng tham số `decrypt=` / `encrypt=`.
+
 ### 2.2. Cơ sở dữ liệu (`core_kit.database`)
 Dùng chung cho cả FastAPI và PySide6:
 ```python
