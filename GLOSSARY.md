@@ -63,3 +63,11 @@ _Avoid_: Log dir, Working dir, Thư mục làm việc, `%ProgramData%` (khi nói
 **Bundle Dir**:
 Thư mục chứa dữ liệu chỉ đọc gom kèm bản đóng gói (`datas`): trùng **App Dir** với bản standalone, là thư mục giải nén tạm với bản onefile; khi chạy dev là thư mục hiện tại.
 _Avoid_: `_MEIPASS` (khi nói chung chung), Resource dir
+
+**Giá trị ghi đè**:
+Giá trị người dùng đặt trong cửa sổ Cài đặt của app desktop, lưu ở nhóm `config/` của `QSettings` với tên khóa giống hệt tên biến `.env`, thắng giá trị cùng khóa trong `.env` / biến môi trường. Chỉ field `Settings` đánh dấu `user_editable` mới nhận; `core_kit.config.resolve_overrides` gộp, `encode_override` mã hóa trước khi ghi.
+_Avoid_: Override setting, User config
+
+**Giá trị `dpapi:`**:
+Chuỗi `dpapi:<base64>` do Windows DPAPI phạm vi CurrentUser mã hóa (`core_kit.utils.dpapi_encrypt`); chỉ đúng user Windows đó trên đúng máy đó giải được. Là dạng bắt buộc của bí mật (field `SecretStr`) trong **Giá trị ghi đè**. Khác `enc:` (Fernet, khóa nằm trong exe, giải được trên mọi máy, dùng cho `.env`).
+_Avoid_: Mã hóa enc: (khi nói về QSettings), keyring, Credential Manager

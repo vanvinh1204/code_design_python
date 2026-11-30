@@ -9,6 +9,10 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- `core_kit.utils.dpapi_encrypt(text)` / `dpapi_decrypt(value)` / `is_dpapi(value)`, hằng `DPAPI_PREFIX = "dpapi:"` và lỗi `DpapiError`: mã hóa bí mật người dùng nhập bằng Windows DPAPI phạm vi CurrentUser (cờ `CRYPTPROTECT_UI_FORBIDDEN`), lưu dạng `dpapi:<base64>`, chỉ đúng user Windows đó trên đúng máy đó giải được. Gọi `crypt32.dll` qua `ctypes`, không thêm phụ thuộc. Tiền tố sai, base64 hỏng hay DPAPI từ chối đều ném `DpapiError`, thông điệp không chứa giá trị; import được trên mọi nền, gọi ngoài Windows thì báo lỗi lúc gọi.
+- `core_kit.config.resolve_overrides(settings_cls, raw)` / `encode_override(settings_cls, key, value)`, hằng `USER_EDITABLE` (đánh dấu field qua `json_schema_extra`), `is_user_editable(info)` (cho cửa sổ Cài đặt biết field nào hiển thị), `OverrideResult`, `OverrideError`: gộp **Giá trị ghi đè** (nhóm `config/` của `QSettings`, khóa = tên biến `.env`) vào `Settings(**result.values)` theo thứ tự Giá trị ghi đè > `.env` / biến môi trường > mặc định. Chỉ field `user_editable` được nhận; field `SecretStr` chỉ nhận Giá trị `dpapi:` (chuỗi không có tiền tố `dpapi:` hay giải mã hỏng thì bỏ, cảnh báo; giải mã hỏng còn báo trong `unreadable_secrets`); cảnh báo không chứa giá trị. Từ chối lớp có field `user_editable` không có mặc định hoặc tên giống bí mật mà không phải `SecretStr` (chỉ xét tên field tách theo `_`: có đoạn đúng bằng `secret` / `password` / `token` / `key`, như `api_key`; `keyboard_layout`, `hotkey` không tính; lớp con của `SecretStr` cũng là bí mật). Hàm thuần, không tự log, không phụ thuộc PySide6.
+
 ---
 
 ## [0.4.0] - 2026-11-12
