@@ -1,6 +1,5 @@
 from core_kit.config.overrides import (
     USER_EDITABLE,
-    USER_EDITABLE_KEY,
     OverrideError,
     OverrideResult,
     encode_override,
@@ -12,7 +11,6 @@ from core_kit.config.vault import ConfigVault, vault
 
 __all__ = [
     "USER_EDITABLE",
-    "USER_EDITABLE_KEY",
     "BaseAppSettings",
     "ConfigVault",
     "OverrideError",

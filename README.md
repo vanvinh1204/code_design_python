@@ -80,7 +80,8 @@ result.unreadable_secrets          # tên field có dpapi: hỏng -> UI báo "h�
 
 - Khóa so với field như pydantic-settings so biến môi trường: không phân biệt hoa thường (trừ `case_sensitive=True`), tôn trọng `env_prefix` và `alias` / `validation_alias` (chuỗi, `AliasChoices`, `AliasPath` một cấp). Không hỗ trợ khóa của model lồng (`env_nested_delimiter`).
 - Khóa không khớp field hoặc field không `user_editable` → bỏ, cảnh báo. Field `SecretStr` không có tiền tố `dpapi:` → bỏ, cảnh báo; `dpapi:` không giải mã được → bỏ, cảnh báo, tên field vào `unreadable_secrets`. Không tự xóa giá trị hỏng; app luôn khởi động được từ `.env`.
-- Cả hai hàm ném `OverrideError` khi lớp có field `user_editable` không có mặc định (dùng `None` nếu chưa có giá trị hợp lý), hoặc có tên chứa `secret` / `password` / `token` / `key` mà không phải `SecretStr`. `encode_override` cũng ném lỗi với khóa không `user_editable` và với `None` (khôi phục mặc định = xóa khóa khỏi `config/`).
+- Cả hai hàm ném `OverrideError` khi lớp có field `user_editable` không có mặc định (dùng `None` nếu chưa có giá trị hợp lý), hoặc có tên giống bí mật mà không phải `SecretStr` (lớp con của `SecretStr` cũng tính là bí mật). Chỉ xét tên field, không xét `env_prefix` hay alias: tách tên theo `_`, giống bí mật khi có một đoạn đúng bằng `secret`, `password`, `token` hoặc `key` (`api_key` bị từ chối; `keyboard_layout`, `hotkey` thì không). `encode_override` cũng ném lỗi với khóa không `user_editable` và với `None` (khôi phục mặc định = xóa khóa khỏi `config/`).
+- `is_user_editable(info)` (nhận `FieldInfo`, ví dụ `Settings.model_fields["server_url"]`) cho cửa sổ Cài đặt biết field nào hiển thị để người dùng sửa.
 - Hàm thuần, không phụ thuộc PySide6. Test thay DPAPI bằng tham số `decrypt=` / `encrypt=`.
 
 ### 2.2. Cơ sở dữ liệu (`core_kit.database`)

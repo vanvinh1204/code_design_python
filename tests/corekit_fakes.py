@@ -1,22 +1,30 @@
-"""Cổng giả cho CLI `corekit`: thay menu, console, Nuitka, git, uv và gh trong test."""
+"""Đồ dùng chung cho test: cổng giả CLI `corekit` (menu, console, Nuitka, git, uv, gh) và marker `windows_only`."""
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+
+import pytest
 
 from core_kit.cli.ports import Ports, ProcessResult
 
-Handler = Union[ProcessResult, Callable[[List[str]], ProcessResult]]
+# Test gọi DPAPI thật (`crypt32.dll`)
+windows_only = pytest.mark.skipif(
+    sys.platform != "win32", reason="DPAPI chỉ có trên Windows"
+)
+
+Handler = ProcessResult | Callable[[list[str]], ProcessResult]
 
 PYTHON = "C:/app/.venv/Scripts/python.exe"
 
 
-def _opt(cmd: Sequence[str], name: str) -> Optional[str]:
+def _opt(cmd: Sequence[str], name: str) -> str | None:
     prefix = f"{name}="
     for arg in cmd:
         if arg.startswith(prefix):
-            return arg[len(prefix):]
+            return arg[len(prefix) :]
     return None
 
 
@@ -25,18 +33,18 @@ class FakeEnv:
         self,
         answers: Sequence[str] = (),
         interactive: bool = True,
-        nuitka_rc: Union[int, Dict[str, int]] = 0,
+        nuitka_rc: int | dict[str, int] = 0,
         installed: Sequence[str] = ("gh", "git", "uv"),
-        handlers: Optional[Dict[Tuple[str, ...], Handler]] = None,
+        handlers: dict[tuple[str, ...], Handler] | None = None,
     ) -> None:
         self.answers = list(answers)
         self.interactive = interactive
         self.nuitka_rc = nuitka_rc
         self.installed = set(installed)
         self.handlers = dict(handlers or {})
-        self.lines: List[str] = []
-        self.prompts: List[str] = []
-        self.commands: List[List[str]] = []
+        self.lines: list[str] = []
+        self.prompts: list[str] = []
+        self.commands: list[list[str]] = []
 
     # ---- cổng ----
     def ask(self, prompt: str) -> str:
@@ -48,17 +56,21 @@ class FakeEnv:
     def echo(self, message: str = "") -> None:
         self.lines.append(message)
 
-    def which(self, program: str) -> Optional[str]:
+    def which(self, program: str) -> str | None:
         return f"C:/bin/{program}.exe" if program in self.installed else None
 
-    def run(self, cmd: Sequence[str], cwd: Path, capture: bool = False) -> ProcessResult:
+    def run(
+        self, cmd: Sequence[str], cwd: Path, capture: bool = False
+    ) -> ProcessResult:
         cmd = list(cmd)
         self.commands.append(cmd)
         if cmd[:3] == [PYTHON, "-m", "nuitka"]:
             return self._nuitka(cmd)
-        best: Optional[Tuple[str, ...]] = None
+        best: tuple[str, ...] | None = None
         for prefix in self.handlers:
-            if tuple(cmd[: len(prefix)]) == prefix and (best is None or len(prefix) > len(best)):
+            if tuple(cmd[: len(prefix)]) == prefix and (
+                best is None or len(prefix) > len(best)
+            ):
                 best = prefix
         if best is None:
             return ProcessResult(0, "", "")
@@ -77,10 +89,14 @@ class FakeEnv:
         )
 
     # ---- giả lập Nuitka ----
-    def _nuitka(self, cmd: List[str]) -> ProcessResult:
+    def _nuitka(self, cmd: list[str]) -> ProcessResult:
         filename = _opt(cmd, "--output-filename") or "main.exe"
-        name = filename[:-4] if filename.endswith(".exe") else filename
-        rc = self.nuitka_rc.get(name, 0) if isinstance(self.nuitka_rc, dict) else self.nuitka_rc
+        name = filename.removesuffix(".exe")
+        rc = (
+            self.nuitka_rc.get(name, 0)
+            if isinstance(self.nuitka_rc, dict)
+            else self.nuitka_rc
+        )
         if rc != 0:
             return ProcessResult(rc, "", "nuitka failed")
         out = Path(_opt(cmd, "--output-dir") or ".")
@@ -96,10 +112,10 @@ class FakeEnv:
 
     # ---- tiện ích cho test ----
     @property
-    def nuitka_calls(self) -> List[List[str]]:
+    def nuitka_calls(self) -> list[list[str]]:
         return [c for c in self.commands if c[:3] == [PYTHON, "-m", "nuitka"]]
 
-    def commands_starting(self, *prefix: str) -> List[List[str]]:
+    def commands_starting(self, *prefix: str) -> list[list[str]]:
         return [c for c in self.commands if tuple(c[: len(prefix)]) == prefix]
 
     @property
@@ -107,11 +123,14 @@ class FakeEnv:
         return "\n".join(self.lines)
 
 
-def write_app(root: Path, toml_body: str, *, version: str = "0.3.0", name: str = "my-app") -> Path:
+def write_app(
+    root: Path, toml_body: str, *, version: str = "0.3.0", name: str = "my-app"
+) -> Path:
     """Dựng một app giả theo chuẩn: pyproject.toml + main.py + .env + .env.example."""
     root.mkdir(parents=True, exist_ok=True)
     (root / "pyproject.toml").write_text(
-        f'[project]\nname = "{name}"\nversion = "{version}"\n\n{toml_body}', encoding="utf-8"
+        f'[project]\nname = "{name}"\nversion = "{version}"\n\n{toml_body}',
+        encoding="utf-8",
     )
     (root / "main.py").write_text("print('hello')\n", encoding="utf-8")
     (root / ".env").write_text("SECRET=real\n", encoding="utf-8")
