@@ -64,3 +64,41 @@ def test_label_rotation_line_reflects_actual_rotate(script, rotate):
 
     rotation_lines = [line for line in lines if "Hướng xoay" in line]
     assert rotation_lines == [f"• Hướng xoay: {rotate}° CW"]
+
+
+class _RecordingTransport:
+    def __init__(self):
+        self.calls = []
+
+    def send(self, host, port, payload, timeout):
+        self.calls.append((host, port, payload))
+        return True
+
+
+def test_golden_flag_sends_the_committed_fixture_byte_for_byte(script):
+    config = script.parse_simple_args(["10.45.1.193", "--golden"])
+    transport = _RecordingTransport()
+
+    assert script.send_prebuilt_file(config, transport) is True
+
+    assert transport.calls == [("10.45.1.193", 9100, script.GOLDEN_FIXTURE.read_bytes())]
+
+
+def test_send_file_takes_a_path_and_dry_run_sends_nothing(script, tmp_path):
+    job = tmp_path / "job.prn"
+    job.write_bytes(b"\x1b%-12345X@PJL")
+    config = script.parse_simple_args(["10.45.1.193", "--send-file", str(job), "--dry-run"])
+    transport = _RecordingTransport()
+
+    assert config["host"] == "10.45.1.193"
+    assert config["send_file"] == str(job)
+    assert script.send_prebuilt_file(config, transport) is True
+    assert transport.calls == []
+
+
+def test_send_file_reports_failure_when_the_file_is_missing(script, tmp_path):
+    config = script.parse_simple_args(["--send-file", str(tmp_path / "missing.prn")])
+    transport = _RecordingTransport()
+
+    assert script.send_prebuilt_file(config, transport) is False
+    assert transport.calls == []

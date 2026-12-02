@@ -28,6 +28,10 @@ Cách sử dụng:
     # 5. Tùy chỉnh tỉ lệ scale (đồng nhất hoặc theo trục), dịch lề mm và góc xoay:
     python examples/print_test_label.py --scale 0.94 --shift-x 1.0 --shift-y -1.0
     python examples/print_test_label.py --scale-x 0.98 --scale-y 1.0 --rotate 0
+
+    # 6. Gửi nguyên văn một tệp lệnh in dựng sẵn (không vẽ tem, không hỏi trạng thái máy in):
+    python examples/print_test_label.py 10.45.1.193 --golden
+    python examples/print_test_label.py 10.45.1.193 --send-file output_test.pcl
 """
 from __future__ import annotations
 
@@ -57,6 +61,7 @@ if str(SRC_DIR) not in sys.path:
 
 from PIL import Image, ImageDraw, ImageFont
 from core_kit.devices import PCLNetworkPrinter, PCLXLRasterBuilder
+from core_kit.devices.printer_raw import TcpSocketAdapter
 
 # Cấu hình mặc định máy in
 DEFAULT_HOST = os.getenv("PRINTER_HOST", "10.45.1.191")
@@ -68,6 +73,9 @@ DEFAULT_SCALE = (1.0, 1.0)  # Không bù trừ tỉ lệ: tờ kiểm chuẩn ph
 DEFAULT_ROTATE = 90
 DEFAULT_SHIFT_X_MM = 0.0
 DEFAULT_SHIFT_Y_MM = 0.0
+# Hardware-verified golden payload (CUSTOM 102 x 148 mm, TRAY2), locked by tests/test_devices_pclxl_golden.py
+GOLDEN_FIXTURE = ROOT_DIR / "tests" / "fixtures" / "pclxl_golden_102x148_tray2.prn"
+SEND_FILE_TIMEOUT = 30.0
 
 
 def get_font(size: int = 16) -> ImageFont.ImageFont:
@@ -374,6 +382,7 @@ def parse_simple_args(argv: list[str] | None = None) -> dict:
         "shift_y": DEFAULT_SHIFT_Y_MM,
         "dry_run": False,
         "save_pcl": None,
+        "send_file": None,
         "preview_path": str(ROOT_DIR / "examples" / "preview_test_label.png"),
     }
 
@@ -390,6 +399,12 @@ def parse_simple_args(argv: list[str] | None = None) -> dict:
                 args["save_pcl"] = argv[i]
             else:
                 args["save_pcl"] = "output_test.pcl"
+        elif arg == "--golden":
+            args["send_file"] = str(GOLDEN_FIXTURE)
+        elif arg == "--send-file":
+            if i + 1 < len(argv):
+                i += 1
+                args["send_file"] = argv[i]
         elif arg == "--scale":
             if i + 1 < len(argv):
                 i += 1
@@ -457,8 +472,41 @@ def build_payload(config: dict, image: Image.Image | None = None) -> bytes:
     return builder.build()
 
 
+def send_prebuilt_file(config: dict, transport: object | None = None) -> bool:
+    """Send a prebuilt print file to the printer byte-for-byte over RAW TCP.
+
+    Nothing is drawn or rebuilt, and the printer status is not queried first: some printers
+    accept jobs on port 9100 without answering PJL status, which would block the normal flow.
+    """
+    path = Path(config["send_file"])
+    if not path.is_file():
+        print(f"[LỖI] Không tìm thấy tệp lệnh in: {path}")
+        return False
+
+    data = path.read_bytes()
+    print(f"Tệp lệnh in: {path.resolve()} ({len(data)} bytes)")
+    print(f"Mục tiêu: {config['host']}:{config['port']}")
+
+    if config["dry_run"]:
+        print("Chế độ DRY-RUN: không gửi dữ liệu tới máy in.")
+        return True
+
+    sender = transport or TcpSocketAdapter()
+    ok = sender.send(config["host"], config["port"], data, SEND_FILE_TIMEOUT)
+    if ok:
+        print(f"Đã gửi {len(data)} bytes. Hãy kiểm tra tờ in tại máy {config['host']}.")
+    else:
+        print(f"[LỖI] Gửi dữ liệu thất bại tới {config['host']}:{config['port']}.")
+    return ok
+
+
 def main():
     config = parse_simple_args()
+
+    if config["send_file"]:
+        if not send_prebuilt_file(config):
+            sys.exit(1)
+        return
 
     scale_info = (
         f"X: {config['scale'][0]*100:.0f}% | Y: {config['scale'][1]*100:.0f}%"
