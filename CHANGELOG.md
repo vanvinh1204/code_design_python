@@ -9,6 +9,14 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- Chính sách mật khẩu trong `core_kit.auth`: `validate_password(password)` ném `PasswordPolicyError` (lớp con của `ValueError`) khi mật khẩu ngắn hơn 8 ký tự (`MIN_PASSWORD_LENGTH`) hoặc dài hơn 72 byte UTF-8 (`MAX_PASSWORD_BYTES`); thông điệp tiếng Việt, không chứa mật khẩu, hiển thị thẳng được cho người dùng. App gọi ở màn hình đặt và đổi mật khẩu.
+- `core_kit.auth.dummy_verify(password)`: chạy một phép kiểm bcrypt giả (cùng độ khó với `hash_password`), để hàm kiểm thông tin đăng nhập của app gọi khi username không tồn tại, cho thời gian phản hồi gần bằng trường hợp sai mật khẩu.
+
+### Đã thay đổi (Changed)
+- `hash_password` ném `PasswordPolicyError` khi mật khẩu dài hơn 72 byte UTF-8 thay vì để bcrypt cắt bớt âm thầm (bcrypt 4.x) hoặc ném `ValueError` chung (bcrypt 5.x). Giới hạn tính theo byte: chữ có dấu tiếng Việt chiếm 2-3 byte.
+- `verify_password` trả `False` với mật khẩu dài hơn 72 byte (không khớp với chuỗi băm của 72 byte đầu) và với chuỗi băm hỏng; không ném lỗi.
+
 ---
 
 ## [0.5.0] - 2026-11-30
