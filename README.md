@@ -25,13 +25,13 @@ App theo chuẩn dự án (dùng `uv`) ghim `core_kit` theo tag `core_kit-vX.Y.Z
 
 ```toml
 [project]
-dependencies = ["core-kit[config,db,web]"]
+dependencies = ["core-kit[config,db,auth,web]"]
 
 [dependency-groups]
 dev = ["core-kit[build]"]          # CLI corekit build/release (Nuitka), không gom vào exe
 
 [tool.uv.sources]
-core-kit = { git = "https://github.com/vanvinh1204/code_design_python.git", tag = "core_kit-v0.3.0" }
+core-kit = { git = "https://github.com/vanvinh1204/code_design_python.git", tag = "core_kit-v0.6.0" }
 ```
 
 Tag của thư viện theo dạng `core_kit-vX.Y.Z` (tag `v0.2.0` cũ vẫn giữ).
