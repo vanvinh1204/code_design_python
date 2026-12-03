@@ -49,6 +49,9 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 - `BaseApiClient`: 401 cho request có token giờ ném `UnauthorizedError` thay vì `httpx.HTTPStatusError`; code đang bắt `httpx.HTTPStatusError` để xử lý 401 cần bắt thêm `UnauthorizedError` (hoặc dùng `on_session_end`). Các lỗi HTTP khác (403, 5xx, ...) giữ nguyên.
 - `BaseApiClient.token` thành property; gán `client.token = ...` vẫn chạy (tương đương `set_token`, gán `None` tương đương `clear_session`). `set_token` / `clear_token` giữ nguyên; phiên đặt bằng `set_token` không có `expires_at` nên chỉ kết thúc khi nhận 401.
 
+### Đã sửa (Fixed)
+- `env.py` do `init_migration_scaffold` sinh ra gọi `fileConfig(..., disable_existing_loggers=False)`: trước đây app chạy migration ngay trong tiến trình (`apply_migrations`, `DatabaseManager.migrate`) bị tắt âm thầm mọi logger đã tạo trước đó (như `core_kit.web.auth`). **Dự án đã sinh `migrations/env.py`** cần tự sửa dòng `fileConfig(config.config_file_name)` tương tự, hoặc sinh lại bằng `init_migration_scaffold(overwrite=True)` (ghi đè cả `alembic.ini` và `script.py.mako`).
+
 ---
 
 ## [0.5.0] - 2026-11-30

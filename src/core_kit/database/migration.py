@@ -69,7 +69,8 @@ from core_kit.database import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Giữ các logger đã có của app (mặc định fileConfig tắt hết khi chạy migration trong tiến trình).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

@@ -286,12 +286,6 @@ def test_401_without_installed_handlers_is_still_json_with_www_authenticate(
 # ---- Ghi log lý do ----
 
 
-@pytest.fixture(autouse=True)
-def _auth_logger_enabled(monkeypatch):
-    """`fileConfig` của Alembic (test migration chạy trước) tắt các logger đã tồn tại; bật lại cho test."""
-    monkeypatch.setattr(logging.getLogger("core_kit.web.auth"), "disabled", False)
-
-
 @pytest.mark.parametrize(
     ("make_header", "reason"),
     [

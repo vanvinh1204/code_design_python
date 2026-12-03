@@ -1,10 +1,15 @@
 """Kiểm thử quy trình tạo scaffold và thực thi migration Alembic: migration.py."""
 
+import logging
 from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from core_kit.database import DatabaseManager, init_migration_scaffold
+from core_kit.database import (
+    DatabaseManager,
+    apply_migrations,
+    init_migration_scaffold,
+)
 
 
 def test_init_migration_scaffold(tmp_path):
@@ -67,3 +72,19 @@ def downgrade() -> None:
 
         version = session.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert version == "001"
+
+
+def test_migration_keeps_existing_loggers_enabled(tmp_path):
+    # `fileConfig` của env.py mặc định tắt mọi logger đã tồn tại (như `core_kit.web.auth`)
+    # trong app chạy migration ngay trong tiến trình.
+    existing = logging.getLogger("corekit_test.existing_logger")
+    existing.disabled = False
+
+    init_migration_scaffold(project_dir=tmp_path, script_location="migrations")
+    apply_migrations(
+        f"sqlite:///{tmp_path / 'logging.db'}",
+        script_location=str(tmp_path / "migrations"),
+        ini_path=str(tmp_path / "alembic.ini"),
+    )
+
+    assert existing.disabled is False

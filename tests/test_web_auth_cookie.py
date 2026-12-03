@@ -228,10 +228,7 @@ def test_cookie_dependency_uses_user_cache(manager, store):
     assert store.calls == ["1"]
 
 
-def test_cookie_rejection_is_logged_with_cookie_source(
-    manager, store, caplog, monkeypatch
-):
-    monkeypatch.setattr(logging.getLogger("core_kit.web.auth"), "disabled", False)
+def test_cookie_rejection_is_logged_with_cookie_source(manager, store, caplog):
     client = client_for(manager, store)
 
     with caplog.at_level(logging.WARNING, logger="core_kit.web.auth"):
