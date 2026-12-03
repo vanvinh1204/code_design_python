@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -317,7 +318,8 @@ def test_set_token_still_works_without_expiry():
     server = FakeServer()
     clock = FakeClock()
     client = make_client(server, clock=clock, recorder=Recorder())
-    client.set_token("legacy")
+    with pytest.warns(DeprecationWarning, match="set_session"):
+        client.set_token("legacy")
 
     clock.advance(days=365)
     assert client.get("/api/v1/items")["authorization"] == "Bearer legacy"
@@ -328,18 +330,40 @@ def test_assigning_token_attribute_still_works():
     server = FakeServer()
     client = make_client(server, recorder=Recorder())
 
-    client.token = "assigned"
+    with pytest.warns(DeprecationWarning, match="set_session"):
+        client.token = "assigned"
     assert client.get("/a")["authorization"] == "Bearer assigned"
 
-    client.token = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        client.token = None
     assert client.get("/b")["authorization"] is None
+
+
+def test_set_token_warning_points_at_the_caller():
+    client = make_client(FakeServer(), recorder=Recorder())
+    with pytest.warns(DeprecationWarning) as by_method:
+        client.set_token("legacy")
+    with pytest.warns(DeprecationWarning) as by_setter:
+        client.token = "assigned"
+    assert [w.filename for w in [*by_method, *by_setter]] == [__file__, __file__]
+
+
+def test_clear_token_is_a_quiet_alias():
+    client = make_client(FakeServer(), recorder=Recorder())
+    client.set_session("tok", "2099-01-01T00:00:00Z")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        client.clear_token()
+    assert client.token is None
 
 
 def test_set_token_session_still_ends_on_401():
     server = FakeServer({"/api/v1/items": 401})
     recorder = Recorder()
     client = make_client(server, recorder=recorder)
-    client.set_token("legacy")
+    with pytest.warns(DeprecationWarning):
+        client.set_token("legacy")
 
     with pytest.raises(UnauthorizedError):
         client.get("/api/v1/items")

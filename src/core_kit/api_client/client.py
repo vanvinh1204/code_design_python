@@ -10,6 +10,7 @@ Qt hay `core_kit.auth`; app tự nối callback vào signal của mình.
 from __future__ import annotations
 
 import threading
+import warnings
 from collections.abc import Callable
 from datetime import datetime, timezone
 from enum import Enum
@@ -70,6 +71,16 @@ def _parse_expires_at(value: datetime | str) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _warn_set_token_deprecated(what: str) -> None:
+    # stacklevel=3: cảnh báo chỉ vào dòng code của app gọi `set_token` / gán `token`.
+    warnings.warn(
+        f"{what} ngừng khuyến nghị: phiên không có expires_at nên bỏ qua hết hạn phía client. "
+        "Dùng `set_session(token, expires_at)`.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 class BaseApiClient:
     """
     Client HTTP chuẩn dùng trong PySide6 Desktop App để giao tiếp với FastAPI Backend.
@@ -112,9 +123,11 @@ class BaseApiClient:
 
     @token.setter
     def token(self, value: str | None) -> None:
+        """Gán token (API cũ, ngừng khuyến nghị): như `set_token`; gán `None` / chuỗi rỗng thì xóa phiên."""
         # Giữ tương thích với code cũ gán thẳng `client.token = ...`.
         if value:
-            self.set_token(value)
+            _warn_set_token_deprecated("Gán `client.token = ...`")
+            self._set_token_without_expiry(value)
         else:
             self.clear_session()
 
@@ -141,11 +154,15 @@ class BaseApiClient:
             self._expires_at = None
 
     def set_token(self, token: str) -> None:
-        """Lưu Access Token không kèm `expires_at` (API cũ).
+        """Lưu Access Token không kèm `expires_at` (API cũ, ngừng khuyến nghị; ném `DeprecationWarning`).
 
-        Phiên đặt kiểu này không tự hết hạn phía client, chỉ kết thúc khi server trả 401.
-        App mới nên dùng `set_session`.
+        Phiên đặt kiểu này bỏ qua hết hạn phía client, chỉ kết thúc khi server trả 401.
+        Dùng `set_session(token, expires_at)` với `expires_at` của response đăng nhập.
         """
+        _warn_set_token_deprecated("`set_token`")
+        self._set_token_without_expiry(token)
+
+    def _set_token_without_expiry(self, token: str) -> None:
         with self._lock:
             self._token = token
             self._expires_at = None

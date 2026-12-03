@@ -47,7 +47,10 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 - `hash_password` ném `PasswordPolicyError` khi mật khẩu dài hơn 72 byte UTF-8 thay vì để bcrypt cắt bớt âm thầm (bcrypt 4.x) hoặc ném `ValueError` chung (bcrypt 5.x). Giới hạn tính theo byte: chữ có dấu tiếng Việt chiếm 2-3 byte.
 - `verify_password` trả `False` với mật khẩu dài hơn 72 byte (không khớp với chuỗi băm của 72 byte đầu) và với chuỗi băm hỏng; không ném lỗi.
 - `BaseApiClient`: 401 cho request có token giờ ném `UnauthorizedError` thay vì `httpx.HTTPStatusError`; code đang bắt `httpx.HTTPStatusError` để xử lý 401 cần bắt thêm `UnauthorizedError` (hoặc dùng `on_session_end`). Các lỗi HTTP khác (403, 5xx, ...) giữ nguyên.
-- `BaseApiClient.token` thành property; gán `client.token = ...` vẫn chạy (tương đương `set_token`, gán `None` tương đương `clear_session`). `set_token` / `clear_token` giữ nguyên; phiên đặt bằng `set_token` không có `expires_at` nên chỉ kết thúc khi nhận 401.
+- `BaseApiClient.token` thành property; gán `client.token = ...` vẫn chạy (tương đương `set_token`, gán `None` tương đương `clear_session`). `set_token` / `clear_token` vẫn chạy; phiên đặt bằng `set_token` không có `expires_at` nên chỉ kết thúc khi nhận 401 (xem mục Ngừng khuyến nghị).
+
+### Ngừng khuyến nghị (Deprecated)
+- `BaseApiClient.set_token(token)` và gán `client.token = <chuỗi>` ném `DeprecationWarning` (chỉ vào dòng code của app): phiên đặt kiểu này không có `expires_at`, nên bỏ qua hết hạn phía client. **Cách thay:** `client.set_session(token, expires_at)` với `expires_at` của response đăng nhập chuẩn. `clear_token()` và gán `client.token = None` vẫn là bí danh im lặng của `clear_session()`.
 
 ### Đã sửa (Fixed)
 - `env.py` do `init_migration_scaffold` sinh ra gọi `fileConfig(..., disable_existing_loggers=False)`: trước đây app chạy migration ngay trong tiến trình (`apply_migrations`, `DatabaseManager.migrate`) bị tắt âm thầm mọi logger đã tạo trước đó (như `core_kit.web.auth`). **Dự án đã sinh `migrations/env.py`** cần tự sửa dòng `fileConfig(config.config_file_name)` tương tự, hoặc sinh lại bằng `init_migration_scaffold(overwrite=True)` (ghi đè cả `alembic.ini` và `script.py.mako`).
