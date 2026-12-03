@@ -13,10 +13,19 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 - Chính sách mật khẩu trong `core_kit.auth`: `validate_password(password)` ném `PasswordPolicyError` (lớp con của `ValueError`) khi mật khẩu ngắn hơn 8 ký tự (`MIN_PASSWORD_LENGTH`) hoặc dài hơn 72 byte UTF-8 (`MAX_PASSWORD_BYTES`); thông điệp tiếng Việt, không chứa mật khẩu, hiển thị thẳng được cho người dùng. App gọi ở màn hình đặt và đổi mật khẩu.
 - `core_kit.auth.dummy_verify(password)`: chạy một phép kiểm bcrypt giả (cùng độ khó với `hash_password`), để hàm kiểm thông tin đăng nhập của app gọi khi username không tồn tại, cho thời gian phản hồi gần bằng trường hợp sai mật khẩu.
 - `core_kit.auth.LoginThrottle(max_failures=5, lockout_seconds=300, clock=time.monotonic)`: **Khóa đăng nhập tạm** trong bộ nhớ, an toàn với nhiều luồng, không import FastAPI. Ba thao tác: `retry_after(username)` trả số giây còn bị khóa (làm tròn lên, 0 khi không khóa, dùng thẳng cho header `Retry-After`), `record_failure(username)`, `record_success(username)` (xóa bộ đếm). Lần sai thứ 5 liên tiếp khóa 300 giây; hai lần sai cách nhau quá 300 giây thì chuỗi tính lại từ đầu; lần sai trong lúc khóa không kéo dài khóa. Username chuẩn hóa (bỏ khoảng trắng hai đầu, không phân biệt hoa thường); username không tồn tại cũng được đếm. Mục hết hạn tự dọn, `len(throttle)` là số username đang theo dõi. Đồng hồ tiêm được là hàm trả về số giây dạng `float`. Trạng thái nằm trong một tiến trình: chạy nhiều worker thì mỗi worker đếm riêng.
+- `core_kit.api_client`: `BaseApiClient` giữ **Phiên đăng nhập** (Access Token và `expires_at`) và tự kết thúc phiên ở một chỗ:
+  - `set_session(token, expires_at)` nhận datetime có múi giờ hoặc chuỗi ISO 8601 (nhận hậu tố `Z`, đúng field `expires_at` của response đăng nhập chuẩn); datetime naive ném `ValueError`. `clear_session()` xóa phiên khi đăng xuất; thuộc tính `expires_at` đọc được.
+  - Tham số chỉ-từ-khóa mới của constructor: `on_session_end` (callback nhận `SessionEndReason`), `clock` (đồng hồ tiêm được, mặc định giờ UTC hệ thống), `transport` (transport `httpx` thay thế, dùng cho test).
+  - Tới `expires_at` theo đồng hồ: không gửi request, xóa phiên, gọi callback với `SessionEndReason.EXPIRED`, ném `UnauthorizedError`.
+  - 401 từ request đã gửi kèm token: xóa phiên, gọi callback với `SessionEndReason.REJECTED`, ném `UnauthorizedError` (có `reason` và `response`). Callback chỉ gọi một lần mỗi phiên; 401 của token cũ về muộn không xóa phiên mới.
+  - 401 từ request không kèm token (lời gọi đăng nhập): vẫn ném `httpx.HTTPStatusError`, không gọi callback.
+  - Không tự gửi lại request, không giữ mật khẩu, không phụ thuộc Qt hay `core_kit.auth`.
 
 ### Đã thay đổi (Changed)
 - `hash_password` ném `PasswordPolicyError` khi mật khẩu dài hơn 72 byte UTF-8 thay vì để bcrypt cắt bớt âm thầm (bcrypt 4.x) hoặc ném `ValueError` chung (bcrypt 5.x). Giới hạn tính theo byte: chữ có dấu tiếng Việt chiếm 2-3 byte.
 - `verify_password` trả `False` với mật khẩu dài hơn 72 byte (không khớp với chuỗi băm của 72 byte đầu) và với chuỗi băm hỏng; không ném lỗi.
+- `BaseApiClient`: 401 cho request có token giờ ném `UnauthorizedError` thay vì `httpx.HTTPStatusError`; code đang bắt `httpx.HTTPStatusError` để xử lý 401 cần bắt thêm `UnauthorizedError` (hoặc dùng `on_session_end`). Các lỗi HTTP khác (403, 5xx, ...) giữ nguyên.
+- `BaseApiClient.token` thành property; gán `client.token = ...` vẫn chạy (tương đương `set_token`, gán `None` tương đương `clear_session`). `set_token` / `clear_token` giữ nguyên; phiên đặt bằng `set_token` không có `expires_at` nên chỉ kết thúc khi nhận 401.
 
 ---
 

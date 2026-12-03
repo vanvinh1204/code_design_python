@@ -1,3 +1,7 @@
-from core_kit.api_client.client import BaseApiClient
+from core_kit.api_client.client import (
+    BaseApiClient,
+    SessionEndReason,
+    UnauthorizedError,
+)
 
-__all__ = ["BaseApiClient"]
+__all__ = ["BaseApiClient", "SessionEndReason", "UnauthorizedError"]
