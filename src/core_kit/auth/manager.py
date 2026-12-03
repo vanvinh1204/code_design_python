@@ -8,6 +8,7 @@ thiếu hoặc đặt sai `SECRET_KEY` không khởi động được.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -51,7 +52,7 @@ class TokenErrorReason(str, Enum):
     MISSING = "missing"
     """Không có token (None hoặc chuỗi rỗng)."""
     INVALID = "invalid"
-    """Sai định dạng, sai chữ ký, sai thuật toán hoặc claim sai kiểu."""
+    """Sai định dạng, sai chữ ký, sai thuật toán hoặc claim sai kiểu (kể cả `exp` / `iat` là NaN, vô cực)."""
     EXPIRED = "expired"
     """Đã quá `exp` theo đồng hồ của `AuthManager`."""
     WRONG_TYPE = "wrong_type"
@@ -91,7 +92,7 @@ def _check_secret_key(secret_key: Any) -> str:
         reason = "SECRET_KEY phải là chuỗi"
     elif secret_key.strip().lower() in PLACEHOLDER_SECRET_KEYS:
         reason = "SECRET_KEY đang là giá trị mẫu, chưa được thay"
-    elif len(secret_key) < MIN_SECRET_KEY_LENGTH:
+    elif len(secret_key.strip()) < MIN_SECRET_KEY_LENGTH:
         reason = f"SECRET_KEY ngắn hơn {MIN_SECRET_KEY_LENGTH} ký tự"
     else:
         return secret_key
@@ -120,8 +121,8 @@ class AuthManager:
     Phát và kiểm Access Token bằng một Khóa ký.
 
     Args:
-        secret_key: Khóa ký (`SECRET_KEY`). Trống, ngắn hơn 32 ký tự hoặc là giá trị mẫu
-            thì ném `AuthConfigError` ngay lúc khởi tạo.
+        secret_key: Khóa ký (`SECRET_KEY`). Trống, ngắn hơn 32 ký tự (không tính khoảng trắng
+            hai đầu) hoặc là giá trị mẫu thì ném `AuthConfigError` ngay lúc khởi tạo.
         expire_minutes: Thời hạn token tính bằng phút, từ 1 tới 1440 (mặc định 720).
         clock: Hàm trả giờ hiện tại (datetime có múi giờ; không có thì coi là UTC); mặc định
             giờ UTC hệ thống. Cả việc phát lẫn việc kiểm hết hạn đều dùng đồng hồ này.
@@ -223,4 +224,9 @@ class AuthManager:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """`True` với `int` / `float` hữu hạn (không phải `bool`, NaN hay vô cực)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )

@@ -92,6 +92,14 @@ def test_secret_key_shorter_than_32_chars_rejected_without_leaking_value():
     assert "secrets" in message
 
 
+@pytest.mark.parametrize("secret", ["x" + " " * 31, " " * 16 + "abc" + " " * 16])
+def test_secret_key_length_is_measured_without_surrounding_whitespace(secret):
+    assert len(secret) >= 32
+    with pytest.raises(AuthConfigError) as exc_info:
+        AuthManager(secret)
+    assert "32" in str(exc_info.value)
+
+
 @pytest.mark.parametrize(
     "secret", PLACEHOLDERS + [p.upper() for p in PLACEHOLDERS] + ["  Change-Me  "]
 )
@@ -310,6 +318,13 @@ def test_non_string_sub_rejected():
 
 def test_non_numeric_exp_rejected():
     token = encode(valid_claims(exp="tomorrow"))
+    assert reason_of(make_auth(), token) == TokenErrorReason.INVALID
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_exp_or_iat_rejected(claim, value):
+    token = encode(valid_claims(**{claim: value}))
     assert reason_of(make_auth(), token) == TokenErrorReason.INVALID
 
 
