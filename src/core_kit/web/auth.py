@@ -9,10 +9,17 @@ Lắp ráp tối thiểu (trong `entrypoints/api/` hoặc `app.py`):
 
     auth = WebAuth(AuthManager.from_settings(settings), load_user,
                    cookie_secure=settings.cookie_secure)
-    install_auth_handlers(app)
+    install_auth_handlers(app, login_path="/login", render_forbidden=render_403)
 
     @router.get("/api/v1/items")
     def items(user: Annotated[User, Depends(auth.bearer_user)]): ...
+
+    @router.get("/")
+    def home(user: Annotated[User, Depends(auth.cookie_user)]): ...
+
+App gửi `Authorization: Bearer`; trình duyệt dùng cookie `access_token` do `auth.set_login_cookie`
+đặt và `auth.clear_login_cookie` xóa. Lỗi xác thực trên `/api/...` trả 401 JSON, trên trang web
+thì 303 về trang đăng nhập.
 
 Mọi lý do từ chối (không có token, sai chữ ký, hết hạn, sai `typ`, người dùng bị khóa...) cho
 cùng một 401 với thông báo cố định; lý do cụ thể chỉ ghi log mức WARNING, không bao giờ kèm token.
@@ -39,15 +46,23 @@ except ImportError:
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from core_kit.auth import AuthConfigError, AuthManager, InvalidTokenError
+from core_kit.auth import AuthConfigError, AuthManager, InvalidTokenError, IssuedToken
 
 __all__ = [
+    "ACCESS_TOKEN_COOKIE",
+    "DEFAULT_LOGIN_PATH",
     "MAX_CACHE_SECONDS",
     "UNAUTHORIZED_MESSAGE",
+    "ForbiddenRenderer",
     "NotAuthenticatedError",
     "UserLoader",
     "WebAuth",
@@ -67,11 +82,24 @@ MAX_CACHE_SECONDS = 60
 
 API_PREFIX = "/api"
 
+ACCESS_TOKEN_COOKIE = "access_token"
+"""Tên cookie chứa Access Token của trang web."""
+
+DEFAULT_LOGIN_PATH = "/login"
+"""Trang đăng nhập mặc định mà lỗi xác thực trên trang web chuyển hướng tới."""
+
+DEFAULT_FORBIDDEN_MESSAGE = "Bạn không có quyền truy cập trang này."
+
 UserLoader = Callable[[str], "Any | Awaitable[Any]"]
 """Hàm nạp người dùng: nhận `sub` (chuỗi), trả người dùng còn hiệu lực hoặc `None`. Đồng bộ hoặc `async`."""
 
 SecondsClock = Callable[[], float]
 """Đồng hồ trả số giây dạng `float` (mốc tùy ý, không đi lùi), như `time.monotonic`."""
+
+ForbiddenRenderer = Callable[
+    [Request, StarletteHTTPException], "Response | Awaitable[Response]"
+]
+"""Hàm hiển thị trang 403 của app: nhận request và `HTTPException` 403, trả `Response`. Đồng bộ hoặc `async`."""
 
 # Lý do từ chối ngoài `TokenErrorReason`, chỉ dùng để ghi log.
 REASON_MALFORMED_HEADER = "malformed_header"
@@ -187,6 +215,57 @@ class WebAuth:
             )
         return await self.authenticate(parts[1], source="bearer", path=request.url.path)
 
+    async def cookie_user(self, request: Request) -> Any:
+        """
+        Dependency lấy người dùng hiện tại từ cookie `access_token` (trang web server-render).
+
+        Chỉ đọc cookie, bỏ qua header `Authorization`. Lỗi thì ném `NotAuthenticatedError`;
+        `install_auth_handlers` đổi thành 303 về trang đăng nhập khi đường dẫn ngoài `/api/`.
+        Dùng: `user: Annotated[User, Depends(auth.cookie_user)]`.
+        """
+        return await self.authenticate(
+            request.cookies.get(ACCESS_TOKEN_COOKIE),
+            source="cookie",
+            path=request.url.path,
+        )
+
+    def set_login_cookie(self, response: Response, issued: IssuedToken) -> None:
+        """
+        Đặt cookie `access_token` cho response đăng nhập web thành công.
+
+        Thuộc tính: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` theo `cookie_secure`, và
+        `Max-Age` là số giây nguyên từ bây giờ (đồng hồ của `AuthManager`) tới `issued.expires_at`
+        (không âm), để cookie hết cùng lúc với token.
+
+        Args:
+            response: Response sẽ trả cho trình duyệt (thường là 303 sau `POST /login`).
+            issued: Kết quả `AuthManager.issue_token`.
+        """
+        # Cùng đồng hồ `AuthManager` dùng để phát và kiểm token (datetime UTC có múi giờ).
+        remaining = (issued.expires_at - self._manager._now()).total_seconds()
+        response.set_cookie(
+            ACCESS_TOKEN_COOKIE,
+            issued.token,
+            max_age=max(0, math.floor(remaining)),
+            path="/",
+            secure=self._cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+
+    def clear_login_cookie(self, response: Response) -> None:
+        """
+        Xóa cookie `access_token` ở trình duyệt (dùng trong `POST /logout`): giá trị rỗng,
+        `Max-Age=0` và ngày hết hạn đã qua, cùng `Path`, `HttpOnly`, `SameSite`, `Secure` như lúc đặt.
+        """
+        response.delete_cookie(
+            ACCESS_TOKEN_COOKIE,
+            path="/",
+            secure=self._cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+
     async def authenticate(
         self, token: str | None, *, source: str = "token", path: str = ""
     ) -> Any:
@@ -253,26 +332,64 @@ def _unauthorized_json(exc: NotAuthenticatedError) -> Response:
     )
 
 
-def install_auth_handlers(app: FastAPI) -> None:
+def _forbidden_text(exc: StarletteHTTPException) -> Response:
+    detail = exc.detail if isinstance(exc.detail, str) and exc.detail else None
+    return PlainTextResponse(
+        f"403 - {detail or DEFAULT_FORBIDDEN_MESSAGE}", status_code=403
+    )
+
+
+def install_auth_handlers(
+    app: FastAPI,
+    *,
+    login_path: str = DEFAULT_LOGIN_PATH,
+    render_forbidden: ForbiddenRenderer | None = None,
+) -> None:
     """
     Gắn exception handler xác thực vào app; gọi một lần sau khi tạo `FastAPI()`.
+
+    Đường dẫn là `/api` hoặc bắt đầu bằng `/api/` (`is_api_path`):
 
     - Lỗi xác thực (`NotAuthenticatedError`): 401, `{"detail": UNAUTHORIZED_MESSAGE}`,
       header `WWW-Authenticate: Bearer`.
     - 403 (`HTTPException(status_code=403, detail=...)` do dependency kiểm quyền của app ném):
       `{"detail": ...}`.
 
-    Hiện mọi đường dẫn trả như `/api/`; `is_api_path` là chỗ phân nhánh API với trang web.
+    Đường dẫn khác (trang web):
+
+    - Lỗi xác thực: 303 tới `login_path`.
+    - 403: gọi `render_forbidden(request, exc)` (đồng bộ hoặc `async`, trả `Response`, thường là
+      template 403 của app); không có thì trả trang chữ thuần mã 403 kèm `detail`.
+
     Chỉ chiếm handler của `NotAuthenticatedError` và của mã 403; các lỗi HTTP khác giữ cách xử lý
     mặc định của FastAPI.
+
+    Args:
+        app: App FastAPI.
+        login_path: Trang đăng nhập (mặc định `/login`).
+        render_forbidden: Hàm hiển thị trang 403 của app cho đường dẫn ngoài `/api/`.
     """
+    render_is_async = render_forbidden is not None and _is_async_callable(
+        render_forbidden
+    )
 
     async def on_not_authenticated(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, NotAuthenticatedError)
+        if not is_api_path(request.url.path):
+            return RedirectResponse(login_path, status_code=303)
         return _unauthorized_json(exc)
 
     async def on_forbidden(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, StarletteHTTPException)
+        if not is_api_path(request.url.path):
+            if render_forbidden is None:
+                return _forbidden_text(exc)
+            if render_is_async:
+                return await render_forbidden(request, exc)
+            result = render_forbidden(request, exc)
+            if inspect.isawaitable(result):
+                result = await result
+            return result
         return await http_exception_handler(request, exc)
 
     app.add_exception_handler(NotAuthenticatedError, on_not_authenticated)
