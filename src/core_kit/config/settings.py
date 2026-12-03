@@ -37,9 +37,10 @@ class BaseAppSettings(BaseSettings):
     api_base_url: str = Field(default="http://localhost:8000", description="Base URL cho client kết nối")
 
     # Cấu hình Bảo mật & Token
-    secret_key: str = Field(default="change-this-in-production-secret-key-32bytes", description="Secret key ký JWT")
-    jwt_algorithm: str = Field(default="HS256", description="Thuật toán mã hóa JWT")
-    access_token_expire_minutes: int = Field(default=60 * 24, description="Thời gian sống của token (phút)")
+    # Không có mặc định: app `service` thiếu SECRET_KEY bị AuthManager chặn lúc khởi động.
+    secret_key: str | None = Field(default=None, description="Khóa ký Access Token (tối thiểu 32 ký tự)")
+    access_token_expire_minutes: int = Field(default=720, description="Thời hạn Access Token (phút, 1-1440)")
+    cookie_secure: bool = Field(default=False, description="Đặt cờ Secure cho cookie access_token (app chạy sau HTTPS)")
 
     # Cấu hình Logging
     log_level: str = Field(default="INFO", description="Mức độ log: DEBUG, INFO, WARNING, ERROR")

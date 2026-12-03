@@ -71,3 +71,19 @@ _Avoid_: Override setting, User config
 **Giá trị `dpapi:`**:
 Chuỗi `dpapi:<base64>` do Windows DPAPI phạm vi CurrentUser mã hóa (`core_kit.utils.dpapi_encrypt`); chỉ đúng user Windows đó trên đúng máy đó giải được. Là dạng bắt buộc của bí mật (field `SecretStr`) trong **Giá trị ghi đè**. Khác `enc:` (Fernet, khóa nằm trong exe, giải được trên mọi máy, dùng cho `.env`).
 _Avoid_: Mã hóa enc: (khi nói về QSettings), keyring, Credential Manager
+
+**Khóa ký**:
+Giá trị của biến `SECRET_KEY`, dùng ký và kiểm **Access Token**. `AuthManager` từ chối khởi tạo (ném `AuthConfigError`) khi khóa trống, ngắn hơn 32 ký tự hoặc là giá trị mẫu đã biết; `core_kit` không có khóa mặc định. Đổi Khóa ký làm mọi Access Token đang dùng mất hiệu lực.
+_Avoid_: JWT secret, secret (khi nói chung chung), khóa mã hóa (dành cho `enc:` / Fernet)
+
+**Access Token**:
+JWT ký HS256 do server phát sau khi đăng nhập (`AuthManager.issue_token`), chứa đúng bốn claim `sub` (khóa chính người dùng, dạng chuỗi), `exp`, `iat`, `typ=access`. Là loại token duy nhất của chuẩn xác thực: không có refresh token; client coi nó là chuỗi mờ, app gửi qua header `Authorization: Bearer`, trình duyệt qua cookie `access_token`.
+_Avoid_: JWT token, session token, bearer (khi nói về bản thân token)
+
+**Hàm nạp người dùng**:
+Hàm do app viết (`load_user` của `core_kit.web.auth.WebAuth`), nhận giá trị `sub` của Access Token và trả người dùng còn hiệu lực, hoặc `None` khi người dùng không tồn tại hay đã bị khóa. Server gọi nó mỗi request (có thể nhớ tạm tối đa 60 giây), nên đây vừa là chỗ duy nhất `core_kit` chạm vào kho người dùng của app, vừa là cơ chế thu hồi quyền.
+_Avoid_: user repository, user service, get_current_user
+
+**Khóa đăng nhập tạm**:
+Trạng thái một username bị từ chối đăng nhập trong 5 phút sau 5 lần sai liên tiếp (`core_kit.auth.LoginThrottle`); đăng nhập API trả 429 kèm `Retry-After`. Đếm theo username trong bộ nhớ một tiến trình, kể cả username không tồn tại; không động tới bản ghi người dùng.
+_Avoid_: rate limit, lockout (khi nói chung chung), khóa tài khoản (đó là người dùng bị Hàm nạp người dùng trả `None`)
