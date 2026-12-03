@@ -56,6 +56,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core_kit.auth import AuthConfigError, AuthManager, InvalidTokenError, IssuedToken
+from core_kit.auth.throttle import SecondsClock
 
 __all__ = [
     "ACCESS_TOKEN_COOKIE",
@@ -92,9 +93,6 @@ DEFAULT_FORBIDDEN_MESSAGE = "Bạn không có quyền truy cập trang này."
 
 UserLoader = Callable[[str], "Any | Awaitable[Any]"]
 """Hàm nạp người dùng: nhận `sub` (chuỗi), trả người dùng còn hiệu lực hoặc `None`. Đồng bộ hoặc `async`."""
-
-SecondsClock = Callable[[], float]
-"""Đồng hồ trả số giây dạng `float` (mốc tùy ý, không đi lùi), như `time.monotonic`."""
 
 ForbiddenRenderer = Callable[
     [Request, StarletteHTTPException], "Response | Awaitable[Response]"

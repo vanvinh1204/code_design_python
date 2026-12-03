@@ -26,8 +26,13 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 
-Clock = Callable[[], float]
-"""Đồng hồ trả về số giây dạng `float` (mốc tùy ý, chỉ cần không đi lùi), như `time.monotonic`."""
+from core_kit.auth.manager import AuthConfigError
+
+SecondsClock = Callable[[], float]
+"""Đồng hồ trả về số giây dạng `float` (mốc tùy ý, chỉ cần không đi lùi), như `time.monotonic`.
+
+Dùng chung cho `LoginThrottle` và nhớ tạm của `core_kit.web.auth.WebAuth`; khác với `Clock` của
+`core_kit.auth.manager` (trả `datetime`)."""
 
 BUSY_RETRY_AFTER = 1
 """`retry_after` của lượt bị từ chối vì mọi chỗ còn lại đang bị các lượt dở dang giữ (chưa khóa)."""
@@ -62,18 +67,21 @@ class LoginThrottle:
             trong một chuỗi (mặc định 300, phải dương).
         clock: Hàm trả về thời điểm hiện tại tính bằng giây dạng `float`
             (mặc định `time.monotonic`). Test tiêm đồng hồ giả để không phải chờ thật.
+
+    Raises:
+        AuthConfigError: `max_failures` nhỏ hơn 1 hoặc `lockout_seconds` không dương.
     """
 
     def __init__(
         self,
         max_failures: int = 5,
         lockout_seconds: float = 300,
-        clock: Clock = time.monotonic,
+        clock: SecondsClock = time.monotonic,
     ) -> None:
         if max_failures < 1:
-            raise ValueError("max_failures phải lớn hơn hoặc bằng 1.")
+            raise AuthConfigError("max_failures phải lớn hơn hoặc bằng 1.")
         if lockout_seconds <= 0:
-            raise ValueError("lockout_seconds phải lớn hơn 0.")
+            raise AuthConfigError("lockout_seconds phải lớn hơn 0.")
         self.max_failures = max_failures
         self.lockout_seconds = lockout_seconds
         self._clock = clock

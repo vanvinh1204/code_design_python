@@ -7,7 +7,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from core_kit.auth import LoginThrottle
+from core_kit.auth import AuthConfigError, LoginThrottle
 from core_kit.auth.throttle import BUSY_RETRY_AFTER
 
 
@@ -188,7 +188,7 @@ def test_defaults_are_five_failures_and_300_seconds():
     [{"max_failures": 0}, {"max_failures": -1}, {"lockout_seconds": 0}, {"lockout_seconds": -5}],
 )
 def test_invalid_limits_are_rejected(kwargs):
-    with pytest.raises(ValueError):
+    with pytest.raises(AuthConfigError):
         LoginThrottle(**kwargs)
 
 
