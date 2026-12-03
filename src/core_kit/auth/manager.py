@@ -161,7 +161,13 @@ class AuthManager:
             clock=clock,
         )
 
-    def _now(self) -> datetime:
+    def now(self) -> datetime:
+        """
+        Giờ hiện tại theo đồng hồ của `AuthManager` (datetime UTC có múi giờ).
+
+        Là đồng hồ dùng để phát token và kiểm hết hạn; code ngoài (như `Max-Age` của cookie)
+        tính thời gian còn lại của token bằng `issued.expires_at - manager.now()`.
+        """
         now = self._clock()
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
@@ -173,7 +179,7 @@ class AuthManager:
 
         Giờ phát được làm tròn xuống giây (JWT lưu giây nguyên), nên `expires_at` khớp đúng claim `exp`.
         """
-        now = self._now().replace(microsecond=0)
+        now = self.now().replace(microsecond=0)
         expires_at = now + self._expire
         payload = {
             "sub": str(subject),
@@ -217,7 +223,7 @@ class AuthManager:
         if payload["typ"] != TOKEN_TYPE:
             raise InvalidTokenError(TokenErrorReason.WRONG_TYPE)
 
-        if self._now().timestamp() >= exp:
+        if self.now().timestamp() >= exp:
             raise InvalidTokenError(TokenErrorReason.EXPIRED)
 
         return sub

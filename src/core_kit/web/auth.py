@@ -241,7 +241,7 @@ class WebAuth:
             issued: Kết quả `AuthManager.issue_token`.
         """
         # Cùng đồng hồ `AuthManager` dùng để phát và kiểm token (datetime UTC có múi giờ).
-        remaining = (issued.expires_at - self._manager._now()).total_seconds()
+        remaining = (issued.expires_at - self._manager.now()).total_seconds()
         response.set_cookie(
             ACCESS_TOKEN_COOKIE,
             issued.token,

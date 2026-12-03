@@ -356,3 +356,26 @@ def test_removed_api_is_gone():
     assert not hasattr(auth_pkg, "decode_access_token")
     assert not hasattr(AuthManager, "hash_password")
     assert not hasattr(AuthManager, "verify_password")
+
+
+# --- Đồng hồ ---------------------------------------------------------------------
+
+
+def test_now_reads_the_injected_clock_as_utc():
+    clock = FakeClock()
+    auth = make_auth(clock)
+    clock.advance(minutes=5)
+    assert auth.now() == T0 + timedelta(minutes=5)
+    assert auth.now().tzinfo == timezone.utc
+
+
+def test_now_treats_naive_clock_values_as_utc():
+    auth = AuthManager(KEY, clock=lambda: datetime(2026, 12, 3, 8, 0, 0))
+    assert auth.now() == T0
+
+
+def test_now_converts_other_timezones_to_utc():
+    ict = timezone(timedelta(hours=7))
+    auth = AuthManager(KEY, clock=lambda: datetime(2026, 12, 3, 15, 0, 0, tzinfo=ict))
+    assert auth.now() == T0
+    assert auth.now().tzinfo == timezone.utc
