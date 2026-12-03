@@ -160,8 +160,9 @@ class WebAuth:
             hoặc `None` khi không tồn tại / bị khóa. Đồng bộ (chạy trong threadpool) hoặc `async`.
             Đối tượng trả ra được đưa nguyên vẹn cho route; `core_kit` không soi vào.
         cookie_secure: Bật cờ `Secure` cho cookie `access_token` (`settings.cookie_secure`).
-        cache_seconds: Số giây nhớ tạm kết quả khác `None` của Hàm nạp người dùng, theo `sub`
-            (mặc định 0 = không nhớ, tối đa 60; ngoài khoảng thì ném `AuthConfigError`).
+        cache_seconds: Số giây nhớ tạm kết quả khác `None` của Hàm nạp người dùng, theo `sub`,
+            tính từ lúc bắt đầu gọi Hàm nạp (mặc định 0 = không nhớ, tối đa 60; ngoài khoảng
+            thì ném `AuthConfigError`).
         clock: Đồng hồ cho nhớ tạm, trả số giây `float` (mặc định `time.monotonic`).
     """
 
@@ -290,10 +291,10 @@ class WebAuth:
 
     async def _load_cached(self, sub: str) -> Any:
         if self._cache_seconds > 0:
-            now = self._clock()
+            started = self._clock()
             with self._cache_lock:
                 hit = self._cache.get(sub)
-                if hit is not None and now < hit[0]:
+                if hit is not None and started < hit[0]:
                     return hit[1]
 
         user = await self._call_loader(sub)
@@ -304,7 +305,11 @@ class WebAuth:
                 # Dọn mục hết hạn để bộ nhớ không phình theo số người dùng từng đăng nhập.
                 for key in [k for k, (until, _) in self._cache.items() if until <= now]:
                     del self._cache[key]
-                self._cache[sub] = (now + self._cache_seconds, user)
+                # Khoảng nhớ tạm tính từ lúc bắt đầu nạp: Hàm nạp chậm không kéo dài
+                # thời gian người dùng bị khóa còn dùng được quá `cache_seconds`.
+                until = started + self._cache_seconds
+                if now < until:
+                    self._cache[sub] = (until, user)
         return user
 
     async def _call_loader(self, sub: str) -> Any:

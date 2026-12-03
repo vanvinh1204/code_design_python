@@ -397,6 +397,27 @@ def test_cached_user_keeps_access_until_window_ends_then_401(
     assert_unauthorized(client.get("/api/me", headers=headers))
 
 
+def test_cache_window_starts_when_the_load_begins(manager, store, cache_clock):
+    # Hàm nạp chậm 30 giây: khoảng nhớ tạm vẫn tính từ lúc bắt đầu nạp,
+    # nên người dùng bị khóa mất quyền chậm nhất `cache_seconds` giây sau lần nạp đó.
+    def slow_load(sub: str) -> User | None:
+        user = store.load(sub)
+        cache_clock.advance(30)
+        return user
+
+    app, _ = build_app(
+        WebAuth(manager, slow_load, cache_seconds=60, clock=cache_clock)
+    )
+    client = TestClient(app)
+    headers = bearer(manager.issue_token(1).token)
+    assert client.get("/api/me", headers=headers).status_code == 200
+
+    store.locked.add("1")
+    cache_clock.advance(30)  # 60 giây kể từ lúc bắt đầu nạp
+
+    assert_unauthorized(client.get("/api/me", headers=headers))
+
+
 def test_cache_does_not_remember_none(manager, store, cache_clock):
     client, _ = client_for(manager, store, cache_seconds=60, clock=cache_clock)
     headers = bearer(manager.issue_token(1).token)
