@@ -9,11 +9,13 @@ from core_kit.auth.password import (
     validate_password,
     verify_password,
 )
+from core_kit.auth.throttle import LoginThrottle
 
 __all__ = [
     "MAX_PASSWORD_BYTES",
     "MIN_PASSWORD_LENGTH",
     "AuthManager",
+    "LoginThrottle",
     "PasswordPolicyError",
     "create_access_token",
     "decode_access_token",
