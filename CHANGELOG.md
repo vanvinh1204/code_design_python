@@ -9,6 +9,10 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+---
+
+## [0.6.0] - 2026-12-03
+
 ### Thay đổi phá vỡ (Breaking) — Khóa ký và Access Token
 - `AuthManager(secret_key, *, expire_minutes=720, clock=None)` kiểm Khóa ký ngay lúc khởi tạo: trống, ngắn hơn 32 ký tự (không tính khoảng trắng hai đầu) hoặc là giá trị mẫu (`change-me`, `changeme`, `replace-with-strong-secret`, ...; không phân biệt hoa thường) thì ném `AuthConfigError` nêu lý do và lệnh sinh khóa, không in giá trị khóa. Thời hạn ngoài khoảng 1-1440 phút cũng ném `AuthConfigError`. **Cách thay:** sinh khóa bằng `python -c "import secrets; print(secrets.token_urlsafe(48))"` rồi đặt vào `SECRET_KEY`; mọi Access Token cũ mất hiệu lực một lần.
 - Bỏ tham số `algorithm` và `default_expire_minutes` của `AuthManager` cùng các thuộc tính công khai `secret_key`, `algorithm`, `default_expire_minutes`; thuật toán cố định HS256, token ký HS512 hay `none` bị từ chối. Thời hạn giờ là tham số chỉ-từ-khóa `expire_minutes` (gọi kiểu cũ `AuthManager(key, "HS256", 60)` ném `TypeError`). **Cách thay:** `AuthManager(key, expire_minutes=60)` hoặc `AuthManager.from_settings(settings)`.
