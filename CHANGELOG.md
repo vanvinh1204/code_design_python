@@ -9,6 +9,16 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Thay đổi phá vỡ (Breaking) — Khóa ký và Access Token
+- `AuthManager(secret_key, *, expire_minutes=720, clock=None)` kiểm Khóa ký ngay lúc khởi tạo: trống, ngắn hơn 32 ký tự hoặc là giá trị mẫu (`change-me`, `changeme`, `replace-with-strong-secret`, ...; không phân biệt hoa thường) thì ném `AuthConfigError` nêu lý do và lệnh sinh khóa, không in giá trị khóa. Thời hạn ngoài khoảng 1-1440 phút cũng ném `AuthConfigError`. **Cách thay:** sinh khóa bằng `python -c "import secrets; print(secrets.token_urlsafe(48))"` rồi đặt vào `SECRET_KEY`; mọi Access Token cũ mất hiệu lực một lần.
+- Bỏ tham số `algorithm` và `default_expire_minutes` của `AuthManager`; thuật toán cố định HS256, token ký HS512 hay `none` bị từ chối. **Cách thay:** dùng `expire_minutes=`.
+- `AuthManager.issue_token(subject)` trả `IssuedToken(token, expires_at)` (`expires_at` là datetime UTC) thay vì chuỗi; payload đúng bốn claim `sub` (chuỗi), `exp`, `iat`, `typ=access`. Bỏ tham số `claims` và `expires_delta`. **Cách thay:** đọc `issued.token`; quyền và thông tin người dùng lấy từ Hàm nạp người dùng mỗi request, không nhúng vào token.
+- `AuthManager.verify_token(token)` trả giá trị `sub` (chuỗi) thay vì payload, và ném `InvalidTokenError` (thuộc tính `reason` là `TokenErrorReason`: `missing`, `invalid`, `expired`, `wrong_type`, `missing_claim`) thay vì trả `None`. Hết hạn so với đồng hồ tiêm vào (`clock`). **Cách thay:** bắt `InvalidTokenError` thay cho kiểm `is None`.
+- `AuthManager.from_settings(settings, *, clock=None)` đọc `secret_key` và `access_token_expire_minutes`, không còn giá trị dự phòng; thiếu field hay khóa `None` thì ném `AuthConfigError`.
+- Bỏ `AuthManager.hash_password` / `AuthManager.verify_password`. **Cách thay:** gọi hàm cấp module `core_kit.auth.hash_password` / `verify_password`.
+- Bỏ `core_kit.auth.create_access_token` / `decode_access_token` (module `core_kit.auth.jwt`). **Cách thay:** `AuthManager.issue_token` / `verify_token`.
+- `BaseAppSettings`: bỏ field `jwt_algorithm`; `secret_key` mặc định `None` (không còn khóa mặc định trong mã nguồn); `access_token_expire_minutes` mặc định 720 (trước là 1440). **Cách thay:** xóa `JWT_ALGORITHM` khỏi `.env`; app `service` phải đặt `SECRET_KEY`.
+
 ### Đã thêm (Added)
 - Chính sách mật khẩu trong `core_kit.auth`: `validate_password(password)` ném `PasswordPolicyError` (lớp con của `ValueError`) khi mật khẩu ngắn hơn 8 ký tự (`MIN_PASSWORD_LENGTH`) hoặc dài hơn 72 byte UTF-8 (`MAX_PASSWORD_BYTES`); thông điệp tiếng Việt, không chứa mật khẩu, hiển thị thẳng được cho người dùng. App gọi ở màn hình đặt và đổi mật khẩu.
 - `core_kit.auth.dummy_verify(password)`: chạy một phép kiểm bcrypt giả (cùng độ khó với `hash_password`), để hàm kiểm thông tin đăng nhập của app gọi khi username không tồn tại, cho thời gian phản hồi gần bằng trường hợp sai mật khẩu.
@@ -20,6 +30,7 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
   - 401 từ request đã gửi kèm token: xóa phiên, gọi callback với `SessionEndReason.REJECTED`, ném `UnauthorizedError` (có `reason` và `response`). Callback chỉ gọi một lần mỗi phiên; 401 của token cũ về muộn không xóa phiên mới.
   - 401 từ request không kèm token (lời gọi đăng nhập): vẫn ném `httpx.HTTPStatusError`, không gọi callback.
   - Không tự gửi lại request, không giữ mật khẩu, không phụ thuộc Qt hay `core_kit.auth`.
+- `BaseAppSettings.cookie_secure` (biến `.env` `COOKIE_SECURE`, mặc định `False`): bật cờ `Secure` cho cookie `access_token` khi app chạy sau HTTPS.
 
 ### Đã thay đổi (Changed)
 - `hash_password` ném `PasswordPolicyError` khi mật khẩu dài hơn 72 byte UTF-8 thay vì để bcrypt cắt bớt âm thầm (bcrypt 4.x) hoặc ném `ValueError` chung (bcrypt 5.x). Giới hạn tính theo byte: chữ có dấu tiếng Việt chiếm 2-3 byte.
