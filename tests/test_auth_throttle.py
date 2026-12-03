@@ -185,7 +185,14 @@ def test_defaults_are_five_failures_and_300_seconds():
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"max_failures": 0}, {"max_failures": -1}, {"lockout_seconds": 0}, {"lockout_seconds": -5}],
+    [
+        {"max_failures": 0},
+        {"max_failures": -1},
+        {"lockout_seconds": 0},
+        {"lockout_seconds": -5},
+        {"lockout_seconds": float("nan")},
+        {"lockout_seconds": float("inf")},
+    ],
 )
 def test_invalid_limits_are_rejected(kwargs):
     with pytest.raises(AuthConfigError):

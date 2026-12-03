@@ -193,8 +193,10 @@ def make_auth_router(
                 attempt.record_failure()
                 return JSONResponse({"detail": LOGIN_FAILED_MESSAGE}, status_code=401)
 
+            # Dựng response trước khi ghi lần đúng: `user_to_dict` lỗi thì bộ đếm lần sai giữ nguyên.
+            response = build_login_response(web_auth, await user_payload(user))
             attempt.record_success()
-        return build_login_response(web_auth, await user_payload(user))
+        return response
 
     @router.get("/me", response_model=None)
     async def me(

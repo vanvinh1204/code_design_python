@@ -80,7 +80,7 @@ class LoginThrottle:
     ) -> None:
         if max_failures < 1:
             raise AuthConfigError("max_failures phải lớn hơn hoặc bằng 1.")
-        if lockout_seconds <= 0:
+        if not math.isfinite(lockout_seconds) or lockout_seconds <= 0:
             raise AuthConfigError("lockout_seconds phải lớn hơn 0.")
         self.max_failures = max_failures
         self.lockout_seconds = lockout_seconds

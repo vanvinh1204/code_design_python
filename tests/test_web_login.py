@@ -428,6 +428,23 @@ def test_login_with_user_payload_missing_key_fails_loudly(web_auth, store, missi
         login(client, "an", "mat-khau-an")
 
 
+def test_login_with_broken_user_payload_does_not_reset_failure_count(
+    web_auth, store, throttle
+):
+    client = make_client(
+        web_auth, store, to_dict=lambda user: {"id": user.id}, throttle=throttle
+    )
+    for _ in range(4):
+        assert login(client, "an", "sai-mat-khau").status_code == 401
+
+    with pytest.raises(UserPayloadError):
+        login(client, "an", "mat-khau-an")
+
+    # Lần sai thứ 5 vẫn kích hoạt khóa: lần đăng nhập lỗi 500 ở trên không xóa bộ đếm.
+    assert login(client, "an", "sai-mat-khau").status_code == 401
+    assert throttle.retry_after("an") > 0
+
+
 def test_me_with_user_payload_missing_key_fails_loudly(web_auth, store, manager):
     client = make_client(web_auth, store, to_dict=lambda user: {"id": user.id})
     token = manager.issue_token(1).token
