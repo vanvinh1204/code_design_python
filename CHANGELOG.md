@@ -9,6 +9,9 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- `core_kit.auth.LoginThrottle(max_failures=5, lockout_seconds=300, clock=time.monotonic)`: **Khóa đăng nhập tạm** trong bộ nhớ, an toàn với nhiều luồng, không import FastAPI. Ba thao tác: `retry_after(username)` trả số giây còn bị khóa (làm tròn lên, 0 khi không khóa, dùng thẳng cho header `Retry-After`), `record_failure(username)`, `record_success(username)` (xóa bộ đếm). Lần sai thứ 5 liên tiếp khóa 300 giây; hai lần sai cách nhau quá 300 giây thì chuỗi tính lại từ đầu; lần sai trong lúc khóa không kéo dài khóa. Username chuẩn hóa (bỏ khoảng trắng hai đầu, không phân biệt hoa thường); username không tồn tại cũng được đếm. Mục hết hạn tự dọn, `len(throttle)` là số username đang theo dõi. Đồng hồ tiêm được là hàm trả về số giây dạng `float`. Trạng thái nằm trong một tiến trình: chạy nhiều worker thì mỗi worker đếm riêng.
+
 ---
 
 ## [0.5.0] - 2026-11-30
