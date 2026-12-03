@@ -7,9 +7,12 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 try:
+    import secrets
+
     from core_kit.auth import (
-        create_access_token,
-        decode_access_token,
+        AuthConfigError,
+        AuthManager,
+        InvalidTokenError,
         hash_password,
         verify_password,
     )
@@ -29,17 +32,25 @@ try:
     print(f"3. Kiểm tra pass đúng     : {'Chính xác' if check_ok else 'Lỗi'}")
     print(f"4. Kiểm tra pass sai      : {'Chính xác' if not check_fail else 'Lỗi'}")
 
-    # 2. Thử nghiệm JWT Token
-    secret_key = "my-super-secret-key-32-chars-long!"
-    user_payload = {"user_id": 101, "username": "admin", "role": "manager"}
+    # 2. Khóa ký sai bị từ chối ngay lúc khởi tạo
+    try:
+        AuthManager("change-me")
+    except AuthConfigError as e:
+        print(f"5. Khóa ký mẫu bị từ chối : {e}")
 
-    token = create_access_token(data=user_payload, secret_key=secret_key)
-    print(f"5. Token JWT sinh ra      : {token[:40]}...")
+    # 3. Phát và kiểm Access Token (Khóa ký thật lấy từ SECRET_KEY trong .env)
+    auth = AuthManager(secrets.token_urlsafe(48), expire_minutes=60)
+    issued = auth.issue_token(101)
+    print(f"6. Access Token sinh ra   : {issued.token[:40]}...")
+    print(f"7. Hết hạn lúc (UTC)      : {issued.expires_at.isoformat()}")
+    print(f"8. Kiểm token -> sub      : {auth.verify_token(issued.token)}")
 
-    decoded = decode_access_token(token=token, secret_key=secret_key)
-    print(f"6. Giải mã Token payload  : {decoded}")
+    try:
+        auth.verify_token("token.hong.roi")
+    except InvalidTokenError as e:
+        print(f"9. Token hỏng bị từ chối  : {e.reason.value}")
     print("=" * 50)
     print("-> Hoàn tất test auth thành công!")
 
 except ImportError as e:
-    print(f"[LƯU Ý] Chưa cài thư viện cho Auth ({e}). Chạy: pip install passlib[bcrypt] pyjwt")
+    print(f"[LƯU Ý] Chưa cài thư viện cho Auth ({e}). Chạy: pip install core_kit[auth]")

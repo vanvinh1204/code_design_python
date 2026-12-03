@@ -1,11 +1,18 @@
-from core_kit.auth.jwt import create_access_token, decode_access_token
+from core_kit.auth.manager import (
+    AuthConfigError,
+    AuthManager,
+    InvalidTokenError,
+    IssuedToken,
+    TokenErrorReason,
+)
 from core_kit.auth.password import hash_password, verify_password
-from core_kit.auth.manager import AuthManager
 
 __all__ = [
+    "AuthConfigError",
     "AuthManager",
+    "InvalidTokenError",
+    "IssuedToken",
+    "TokenErrorReason",
     "hash_password",
     "verify_password",
-    "create_access_token",
-    "decode_access_token",
 ]
