@@ -27,7 +27,6 @@ cùng một 401 với thông báo cố định; lý do cụ thể chỉ ghi log 
 
 from __future__ import annotations
 
-import inspect
 import logging
 import math
 import threading
@@ -52,11 +51,11 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core_kit.auth import AuthConfigError, AuthManager, InvalidTokenError, IssuedToken
 from core_kit.auth.throttle import SecondsClock
+from core_kit.web._callables import call_maybe_async
 
 __all__ = [
     "ACCESS_TOKEN_COOKIE",
@@ -125,13 +124,6 @@ def is_api_path(path: str) -> bool:
     return path == API_PREFIX or path.startswith(API_PREFIX + "/")
 
 
-def _is_async_callable(fn: Any) -> bool:
-    """`True` với hàm `async def` và với đối tượng có `async def __call__`."""
-    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
-        type(fn).__call__
-    )
-
-
 def _check_cache_seconds(cache_seconds: Any) -> float:
     if (
         isinstance(cache_seconds, bool)
@@ -175,7 +167,6 @@ class WebAuth:
     ) -> None:
         self._manager = manager
         self._load_user = load_user
-        self._load_is_async = _is_async_callable(load_user)
         self._cookie_secure = bool(cookie_secure)
         self._cache_seconds = _check_cache_seconds(cache_seconds)
         self._clock = clock
@@ -246,10 +237,7 @@ class WebAuth:
             ACCESS_TOKEN_COOKIE,
             issued.token,
             max_age=max(0, math.floor(remaining)),
-            path="/",
-            secure=self._cookie_secure,
-            httponly=True,
-            samesite="lax",
+            **self._cookie_attributes(),
         )
 
     def clear_login_cookie(self, response: Response) -> None:
@@ -257,13 +245,16 @@ class WebAuth:
         Xóa cookie `access_token` ở trình duyệt (dùng trong `POST /logout`): giá trị rỗng,
         `Max-Age=0` và ngày hết hạn đã qua, cùng `Path`, `HttpOnly`, `SameSite`, `Secure` như lúc đặt.
         """
-        response.delete_cookie(
-            ACCESS_TOKEN_COOKIE,
-            path="/",
-            secure=self._cookie_secure,
-            httponly=True,
-            samesite="lax",
-        )
+        response.delete_cookie(ACCESS_TOKEN_COOKIE, **self._cookie_attributes())
+
+    def _cookie_attributes(self) -> dict[str, Any]:
+        """Thuộc tính chung của cookie `access_token` khi đặt và khi xóa (phải khớp để xóa được)."""
+        return {
+            "path": "/",
+            "secure": self._cookie_secure,
+            "httponly": True,
+            "samesite": "lax",
+        }
 
     async def authenticate(
         self, token: str | None, *, source: str = "token", path: str = ""
@@ -295,7 +286,7 @@ class WebAuth:
                 if hit is not None and started < hit[0]:
                     return hit[1]
 
-        user = await self._call_loader(sub)
+        user = await call_maybe_async(self._load_user, sub)
 
         if self._cache_seconds > 0 and user is not None:
             now = self._clock()
@@ -309,14 +300,6 @@ class WebAuth:
                 if now < until:
                     self._cache[sub] = (until, user)
         return user
-
-    async def _call_loader(self, sub: str) -> Any:
-        if self._load_is_async:
-            return await self._load_user(sub)
-        result = await run_in_threadpool(self._load_user, sub)
-        if inspect.isawaitable(result):
-            result = await result
-        return result
 
     def _reject(
         self, reason: str, *, source: str, path: str, sub: str | None = None
@@ -372,9 +355,6 @@ def install_auth_handlers(
         login_path: Trang đăng nhập (mặc định `/login`).
         render_forbidden: Hàm hiển thị trang 403 của app cho đường dẫn ngoài `/api/`.
     """
-    render_is_async = render_forbidden is not None and _is_async_callable(
-        render_forbidden
-    )
 
     async def on_not_authenticated(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, NotAuthenticatedError)
@@ -387,12 +367,7 @@ def install_auth_handlers(
         if not is_api_path(request.url.path):
             if render_forbidden is None:
                 return _forbidden_text(exc)
-            if render_is_async:
-                return await render_forbidden(request, exc)
-            result = render_forbidden(request, exc)
-            if inspect.isawaitable(result):
-                result = await result
-            return result
+            return await call_maybe_async(render_forbidden, request, exc)
         return await http_exception_handler(request, exc)
 
     app.add_exception_handler(NotAuthenticatedError, on_not_authenticated)

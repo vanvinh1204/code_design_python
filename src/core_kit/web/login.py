@@ -24,7 +24,6 @@ giống hệt đăng nhập bằng mật khẩu. Không có route logout: client
 
 # Không dùng `from __future__ import annotations`: FastAPI phải đọc được annotation của route
 # lồng trong `make_auth_router` (tham chiếu biến cục bộ `web_auth`).
-import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import timezone
 from typing import Annotated, Any
@@ -32,13 +31,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 # `core_kit.web.auth` đứng trước: nó kiểm extra `auth` và báo `ImportError` nêu tên extra.
 from core_kit.web.auth import WebAuth
 
 # isort: split
 from core_kit.auth import AuthManager, LoginThrottle
+from core_kit.web._callables import call_maybe_async
 
 __all__ = [
     "LOGIN_FAILED_MESSAGE",
@@ -63,7 +62,8 @@ LOGIN_LOCKED_MESSAGE = (
 REQUIRED_USER_KEYS = ("id", "username", "full_name")
 """Khóa bắt buộc của object `user` trong response đăng nhập chuẩn."""
 
-TOKEN_TYPE = "bearer"
+BEARER_TOKEN_TYPE = "bearer"
+"""Giá trị `token_type` của response đăng nhập (OAuth2); khác claim `typ` của Access Token."""
 AUTH_PREFIX = "/api/v1/auth"
 
 CredentialChecker = Callable[[str, str], "Any | Awaitable[Any]"]
@@ -131,22 +131,10 @@ def build_login_response(
     expires_at = issued.expires_at.astimezone(timezone.utc)
     return {
         "access_token": issued.token,
-        "token_type": TOKEN_TYPE,
+        "token_type": BEARER_TOKEN_TYPE,
         "expires_at": expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "user": payload,
     }
-
-
-async def _call(fn: Callable[..., Any], *args: Any) -> Any:
-    """Gọi hàm của app: `async` thì `await`, đồng bộ thì chạy trong threadpool (bcrypt chậm)."""
-    if inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
-        type(fn).__call__
-    ):
-        return await fn(*args)
-    result = await run_in_threadpool(fn, *args)
-    if inspect.isawaitable(result):
-        result = await result
-    return result
 
 
 def make_auth_router(
@@ -180,7 +168,7 @@ def make_auth_router(
     router = APIRouter(prefix=AUTH_PREFIX, tags=["auth"])
 
     async def user_payload(user: Any) -> dict[str, Any]:
-        return _check_user_payload(await _call(user_to_dict, user))
+        return _check_user_payload(await call_maybe_async(user_to_dict, user))
 
     @router.post("/login", response_model=None)
     async def login(body: LoginRequest) -> dict[str, Any] | JSONResponse:
@@ -198,7 +186,9 @@ def make_auth_router(
                     headers={"Retry-After": str(attempt.retry_after)},
                 )
 
-            user = await _call(check_credentials, body.username, body.password)
+            user = await call_maybe_async(
+                check_credentials, body.username, body.password
+            )
             if user is None:
                 attempt.record_failure()
                 return JSONResponse({"detail": LOGIN_FAILED_MESSAGE}, status_code=401)
