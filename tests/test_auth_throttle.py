@@ -3,10 +3,12 @@
 import subprocess
 import sys
 import threading
+from contextlib import ExitStack
 
 import pytest
 
 from core_kit.auth import LoginThrottle
+from core_kit.auth.throttle import BUSY_RETRY_AFTER
 
 
 class FakeClock:
@@ -254,3 +256,150 @@ def test_importing_throttle_does_not_load_fastapi():
         [sys.executable, "-c", code], check=False, capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+# ---- Đăng nhập đúng trong lúc đang khóa ----
+
+
+def test_success_while_locked_keeps_lock(throttle, clock):
+    _fail(throttle, "alice", 5)
+    clock.advance(10)
+    throttle.record_success("alice")
+    assert throttle.retry_after("alice") == 290
+
+
+def test_success_after_lock_ends_is_harmless(throttle, clock):
+    _fail(throttle, "alice", 5)
+    clock.advance(300)
+    throttle.record_success("alice")
+    _fail(throttle, "alice", 4)
+    assert throttle.retry_after("alice") == 0
+
+
+# ---- Nhận lượt đăng nhập (`attempt`) ----
+
+
+def test_attempt_on_free_username_is_admitted(throttle):
+    with throttle.attempt("alice") as attempt:
+        assert attempt.admitted
+        assert attempt.retry_after == 0
+
+
+def test_attempt_on_locked_username_is_refused_with_retry_after(throttle, clock):
+    _fail(throttle, "alice", 5)
+    clock.advance(100.5)
+    with throttle.attempt("alice") as attempt:
+        assert not attempt.admitted
+        assert attempt.retry_after == 200
+
+
+def test_attempt_failures_count_and_lock(throttle):
+    for _ in range(5):
+        with throttle.attempt("alice") as attempt:
+            assert attempt.admitted
+            attempt.record_failure()
+    assert throttle.retry_after("alice") == 300
+    with throttle.attempt("alice") as attempt:
+        assert not attempt.admitted
+
+
+def test_attempt_success_clears_counter(throttle):
+    _fail(throttle, "alice", 4)
+    with throttle.attempt("alice") as attempt:
+        attempt.record_success()
+    _fail(throttle, "alice", 4)
+    assert throttle.retry_after("alice") == 0
+
+
+def test_in_flight_attempts_take_the_remaining_slots(throttle):
+    _fail(throttle, "alice", 2)
+    with ExitStack() as stack:
+        in_flight = [stack.enter_context(throttle.attempt("alice")) for _ in range(3)]
+        assert all(a.admitted for a in in_flight)
+        with throttle.attempt(" ALICE ") as extra:
+            assert not extra.admitted
+            assert extra.retry_after == BUSY_RETRY_AFTER
+        # Username khác không bị ảnh hưởng.
+        with throttle.attempt("bob") as other:
+            assert other.admitted
+
+
+def test_slot_is_returned_when_in_flight_attempt_succeeds(throttle):
+    with ExitStack() as stack:
+        in_flight = [stack.enter_context(throttle.attempt("alice")) for _ in range(5)]
+        in_flight[0].record_success()
+        with throttle.attempt("alice") as again:
+            assert again.admitted
+
+
+def test_unresolved_attempt_releases_its_slot_on_exception(throttle):
+    for _ in range(10):
+        with pytest.raises(RuntimeError, match="db down"), throttle.attempt("alice"):
+            raise RuntimeError("db down")
+    with throttle.attempt("alice") as attempt:
+        assert attempt.admitted
+    assert throttle.retry_after("alice") == 0
+
+
+def test_unresolved_attempt_releases_its_slot_without_exception(throttle):
+    for _ in range(10):
+        with throttle.attempt("alice"):
+            pass
+    with throttle.attempt("alice") as attempt:
+        assert attempt.admitted
+
+
+def test_refused_attempt_cannot_be_resolved(throttle):
+    _fail(throttle, "alice", 5)
+    with throttle.attempt("alice") as attempt:
+        with pytest.raises(RuntimeError):
+            attempt.record_failure()
+        with pytest.raises(RuntimeError):
+            attempt.record_success()
+
+
+def test_attempt_is_resolved_only_once(throttle):
+    with throttle.attempt("alice") as attempt:
+        attempt.record_failure()
+        with pytest.raises(RuntimeError):
+            attempt.record_failure()
+        with pytest.raises(RuntimeError):
+            attempt.record_success()
+    _fail(throttle, "alice", 3)
+    assert throttle.retry_after("alice") == 0
+
+
+def test_attempt_must_be_entered_before_use(throttle):
+    attempt = throttle.attempt("alice")
+    with pytest.raises(RuntimeError):
+        _ = attempt.admitted
+    with pytest.raises(RuntimeError):
+        attempt.record_failure()
+
+
+def test_concurrent_attempts_admit_at_most_max_failures(clock):
+    throttle = LoginThrottle(clock=clock)
+    threads_count = 20
+    barrier = threading.Barrier(threads_count)
+    admitted: list[bool] = []
+    admitted_lock = threading.Lock()
+    all_decided = threading.Barrier(threads_count)
+
+    def worker() -> None:
+        barrier.wait()
+        with throttle.attempt("alice") as attempt:
+            with admitted_lock:
+                admitted.append(attempt.admitted)
+            # Giữ lượt cho tới khi mọi luồng đã được nhận hoặc từ chối.
+            all_decided.wait()
+            if attempt.admitted:
+                attempt.record_failure()
+
+    threads = [threading.Thread(target=worker) for _ in range(threads_count)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert admitted.count(True) == 5
+    assert throttle.retry_after("alice") == 300

@@ -161,6 +161,8 @@ def make_auth_router(
 
     - `POST /api/v1/auth/login`, body `{"username", "password"}`:
       - Đang bị Khóa đăng nhập tạm: 429, header `Retry-After` (giây), không gọi `check_credentials`.
+        Lượt được nhận qua `throttle.attempt` (nguyên tử), nên request song song cho cùng username
+        gọi `check_credentials` tối đa `max_failures` lần; lượt vượt quá cũng nhận 429.
       - `check_credentials` trả `None`: ghi một lần sai, 401 `{"detail": LOGIN_FAILED_MESSAGE}`.
       - Thành công: xóa bộ đếm lần sai, 200 với response đăng nhập chuẩn (`build_login_response`).
     - `GET /api/v1/auth/me` (dependency Bearer): object `user` của người dùng hiện tại.
@@ -170,8 +172,9 @@ def make_auth_router(
         web_auth: Đối tượng xác thực; dùng `web_auth.manager` phát token và `web_auth.bearer_user`.
         check_credentials: Hàm kiểm thông tin đăng nhập của app (đồng bộ hoặc `async`).
         user_to_dict: Hàm dựng object `user` của app (đồng bộ hoặc `async`).
-        throttle: `LoginThrottle` dùng chung với form đăng nhập web của app; `None` thì tạo một
-            `LoginThrottle()` mặc định (5 lần sai, khóa 300 giây) riêng cho router.
+        throttle: `LoginThrottle` dùng chung với form đăng nhập web của app (form đó cũng nhận
+            lượt qua `throttle.attempt`); `None` thì tạo một `LoginThrottle()` mặc định
+            (5 lần sai, khóa 300 giây) riêng cho router.
     """
     login_throttle = throttle if throttle is not None else LoginThrottle()
     router = APIRouter(prefix=AUTH_PREFIX, tags=["auth"])
@@ -181,20 +184,26 @@ def make_auth_router(
 
     @router.post("/login", response_model=None)
     async def login(body: LoginRequest) -> dict[str, Any] | JSONResponse:
-        retry_after = login_throttle.retry_after(body.username)
-        if retry_after > 0:
-            return JSONResponse(
-                {"detail": LOGIN_LOCKED_MESSAGE.format(seconds=retry_after)},
-                status_code=429,
-                headers={"Retry-After": str(retry_after)},
-            )
+        # Kiểm khóa và giữ chỗ là một thao tác nguyên tử: request song song cho cùng username
+        # không thể cùng lọt qua để gọi `check_credentials` quá `max_failures` lần.
+        with login_throttle.attempt(body.username) as attempt:
+            if not attempt.admitted:
+                return JSONResponse(
+                    {
+                        "detail": LOGIN_LOCKED_MESSAGE.format(
+                            seconds=attempt.retry_after
+                        )
+                    },
+                    status_code=429,
+                    headers={"Retry-After": str(attempt.retry_after)},
+                )
 
-        user = await _call(check_credentials, body.username, body.password)
-        if user is None:
-            login_throttle.record_failure(body.username)
-            return JSONResponse({"detail": LOGIN_FAILED_MESSAGE}, status_code=401)
+            user = await _call(check_credentials, body.username, body.password)
+            if user is None:
+                attempt.record_failure()
+                return JSONResponse({"detail": LOGIN_FAILED_MESSAGE}, status_code=401)
 
-        login_throttle.record_success(body.username)
+            attempt.record_success()
         return build_login_response(web_auth, await user_payload(user))
 
     @router.get("/me", response_model=None)

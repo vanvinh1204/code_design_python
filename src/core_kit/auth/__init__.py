@@ -14,7 +14,7 @@ from core_kit.auth.password import (
     validate_password,
     verify_password,
 )
-from core_kit.auth.throttle import LoginThrottle
+from core_kit.auth.throttle import LoginAttempt, LoginThrottle
 
 __all__ = [
     "MAX_PASSWORD_BYTES",
@@ -23,6 +23,7 @@ __all__ = [
     "AuthManager",
     "InvalidTokenError",
     "IssuedToken",
+    "LoginAttempt",
     "LoginThrottle",
     "PasswordPolicyError",
     "TokenErrorReason",

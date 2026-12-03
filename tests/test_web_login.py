@@ -7,6 +7,8 @@ không `sleep`.
 
 import importlib
 import sys
+import threading
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -18,6 +20,7 @@ from fastapi.testclient import TestClient
 import core_kit.auth
 import core_kit.web
 from core_kit.auth import AuthManager, LoginThrottle
+from core_kit.auth.throttle import BUSY_RETRY_AFTER
 from core_kit.web.auth import UNAUTHORIZED_MESSAGE, WebAuth, install_auth_handlers
 from core_kit.web.login import (
     LOGIN_FAILED_MESSAGE,
@@ -303,6 +306,78 @@ def test_app_can_share_its_throttle_with_the_router(client, throttle):
         throttle.record_failure("an")  # ví dụ: 5 lần sai ở form đăng nhập web của app
 
     assert login(client, "an", "mat-khau-an").status_code == 429
+
+
+def test_parallel_wrong_logins_call_checker_at_most_max_failures_times(
+    web_auth, store, throttle
+):
+    # Hàm kiểm giữ mọi lượt được nhận cho tới khi cả loạt request đã có kết quả
+    # (được nhận và đang kiểm, hoặc đã bị từ chối), rồi mới cho chúng trả `None`.
+    burst = 12
+    state = threading.Condition()
+    in_check = 0
+    refused = 0
+    release = threading.Event()
+
+    def slow_check(username: str, password: str) -> None:
+        nonlocal in_check
+        with state:
+            in_check += 1
+            state.notify_all()
+        assert release.wait(timeout=10)
+
+    client = make_client(web_auth, store, check=slow_check, throttle=throttle)
+    statuses: list[int] = []
+
+    def worker() -> None:
+        nonlocal refused
+        status = login(client, "an", "sai").status_code
+        with state:
+            statuses.append(status)
+            if status != 401:
+                refused += 1
+            state.notify_all()
+
+    threads = [threading.Thread(target=worker) for _ in range(burst)]
+    for t in threads:
+        t.start()
+    with state:
+        assert state.wait_for(lambda: in_check + refused >= burst, timeout=10)
+    release.set()
+    for t in threads:
+        t.join()
+
+    assert in_check <= throttle.max_failures
+    assert statuses.count(401) == in_check
+    assert statuses.count(429) == burst - in_check
+    assert throttle.retry_after("an") == 300
+
+
+def test_checker_exception_does_not_use_up_attempts(web_auth, store, throttle):
+    def broken_check(username: str, password: str) -> None:
+        raise RuntimeError("db down")
+
+    broken = make_client(web_auth, store, check=broken_check, throttle=throttle)
+    broken_no_raise = TestClient(broken.app, raise_server_exceptions=False)
+    for _ in range(10):
+        assert login(broken_no_raise, "an", "sai").status_code == 500
+
+    client = make_client(web_auth, store, throttle=throttle)
+    for _ in range(5):
+        assert login(client, "an", "sai").status_code == 401
+    assert login(client, "an", "sai").status_code == 429
+
+
+def test_login_refused_while_remaining_slots_are_in_flight(client, throttle):
+    with ExitStack() as stack:
+        for _ in range(5):
+            stack.enter_context(throttle.attempt("an"))
+
+        response = login(client, "an", "mat-khau-an")
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == str(BUSY_RETRY_AFTER)
+    assert login(client, "an", "mat-khau-an").status_code == 200
 
 
 def test_router_creates_a_default_throttle(web_auth, store):
