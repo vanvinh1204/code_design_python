@@ -9,6 +9,19 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- `core_kit.api_client`: `BaseApiClient` giữ **Phiên đăng nhập** (Access Token và `expires_at`) và tự kết thúc phiên ở một chỗ:
+  - `set_session(token, expires_at)` nhận datetime có múi giờ hoặc chuỗi ISO 8601 (nhận hậu tố `Z`, đúng field `expires_at` của response đăng nhập chuẩn); datetime naive ném `ValueError`. `clear_session()` xóa phiên khi đăng xuất; thuộc tính `expires_at` đọc được.
+  - Tham số chỉ-từ-khóa mới của constructor: `on_session_end` (callback nhận `SessionEndReason`), `clock` (đồng hồ tiêm được, mặc định giờ UTC hệ thống), `transport` (transport `httpx` thay thế, dùng cho test).
+  - Tới `expires_at` theo đồng hồ: không gửi request, xóa phiên, gọi callback với `SessionEndReason.EXPIRED`, ném `UnauthorizedError`.
+  - 401 từ request đã gửi kèm token: xóa phiên, gọi callback với `SessionEndReason.REJECTED`, ném `UnauthorizedError` (có `reason` và `response`). Callback chỉ gọi một lần mỗi phiên; 401 của token cũ về muộn không xóa phiên mới.
+  - 401 từ request không kèm token (lời gọi đăng nhập): vẫn ném `httpx.HTTPStatusError`, không gọi callback.
+  - Không tự gửi lại request, không giữ mật khẩu, không phụ thuộc Qt hay `core_kit.auth`.
+
+### Đã thay đổi (Changed)
+- `BaseApiClient`: 401 cho request có token giờ ném `UnauthorizedError` thay vì `httpx.HTTPStatusError`; code đang bắt `httpx.HTTPStatusError` để xử lý 401 cần bắt thêm `UnauthorizedError` (hoặc dùng `on_session_end`). Các lỗi HTTP khác (403, 5xx, ...) giữ nguyên.
+- `BaseApiClient.token` thành property; gán `client.token = ...` vẫn chạy (tương đương `set_token`, gán `None` tương đương `clear_session`). `set_token` / `clear_token` giữ nguyên; phiên đặt bằng `set_token` không có `expires_at` nên chỉ kết thúc khi nhận 401.
+
 ---
 
 ## [0.5.0] - 2026-11-30
