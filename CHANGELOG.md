@@ -9,6 +9,9 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã sửa (Fixed)
+- `setup_logger` chạy được trong exe không console (PyInstaller windowed, Nuitka `--windows-console-mode=disable`), nơi `sys.stdout` là `None`: trước đây loguru ném `TypeError: Cannot log to objects of type 'NoneType'` ngay lúc khởi tạo làm app chết khi mở. Nay không có `sys.stdout` thì bỏ đầu ghi console, log vẫn ghi vào file; có `sys.stdout` thì như cũ. Nhánh dự phòng `logging` chuẩn (khi chưa cài loguru) cũng bỏ handler console trong trường hợp này, thay vì để `StreamHandler(None)` âm thầm ghi ra `sys.stderr`.
+
 ---
 
 ## [0.6.0] - 2026-12-03

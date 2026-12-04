@@ -22,6 +22,7 @@ def setup_logger(
     """
     Khởi tạo hệ thống ghi log tập trung.
     Hỗ trợ xuất ra cả Console và file xoay vòng (rotating file).
+    Without ``sys.stdout`` (windowed exe) only the file sink is added.
     """
     log_path = resolve_log_dir(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
@@ -39,12 +40,15 @@ def setup_logger(
         logger.remove()
 
         # Log ra Console với màu sắc
-        logger.add(
-            sys.stdout,
-            level=log_level,
-            format="<green>{time:YY.MM.DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
-            colorize=True
-        )
+        # Windowed exes (PyInstaller windowed, Nuitka without console) have no stdout;
+        # loguru rejects a None sink, so log to the file only.
+        if sys.stdout is not None:
+            logger.add(
+                sys.stdout,
+                level=log_level,
+                format="<green>{time:YY.MM.DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+                colorize=True
+            )
 
         # Log ra File xoay vòng theo ngày và dung lượng
         log_file_path = os.path.join(log_path, f"{app_name}_{{time:YYYY-MM-DD}}.log")
@@ -73,10 +77,11 @@ def setup_logger(
                 datefmt="%y.%m.%d %H:%M:%S"
             )
 
-            # Console handler
-            ch = logging.StreamHandler(sys.stdout)
-            ch.setFormatter(formatter)
-            std_logger.addHandler(ch)
+            # Console handler; skipped without stdout, since StreamHandler(None) would write to stderr.
+            if sys.stdout is not None:
+                ch = logging.StreamHandler(sys.stdout)
+                ch.setFormatter(formatter)
+                std_logger.addHandler(ch)
 
             # File handler xoay vòng mỗi ngày
             fh = TimedRotatingFileHandler(

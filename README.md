@@ -343,7 +343,7 @@ model = bundle_dir() / "assets" / "x"  # Bundle Dir: dữ liệu chỉ đọc go
 db_file = data_dir() / "app.sqlite"    # Data Dir: dữ liệu sinh lúc chạy — logs/, SQLite, upload...
 ```
 
-`data_dir()` trả về biến môi trường `DATA_DIR` nếu được đặt (tự tạo thư mục nếu chưa có), không thì bằng `app_dir()`. Nhờ vậy chạy dev (`uv run main.py`), chạy exe tay hay chạy dưới Windows service (NSSM đặt `DATA_DIR=%ProgramData%\<service>`) đều một đường code. `setup_logger` của `core_kit.logger` mặc định ghi vào `data_dir() / "logs"`; truyền đường dẫn tuyệt đối thì giữ nguyên.
+`data_dir()` trả về biến môi trường `DATA_DIR` nếu được đặt (tự tạo thư mục nếu chưa có), không thì bằng `app_dir()`. Nhờ vậy chạy dev (`uv run main.py`), chạy exe tay hay chạy dưới Windows service (NSSM đặt `DATA_DIR=%ProgramData%\<service>`) đều một đường code. `setup_logger` của `core_kit.logger` mặc định ghi vào `data_dir() / "logs"`; truyền đường dẫn tuyệt đối thì giữ nguyên. Exe không console (PyInstaller windowed, Nuitka `--windows-console-mode=disable`) không có `sys.stdout`: `setup_logger` khi đó chỉ ghi file, không thêm đầu ghi console.
 
 Mã hóa bí mật người dùng nhập bằng Windows DPAPI (`core_kit.utils`), dùng cho bí mật lưu trong `QSettings` của app desktop:
 
