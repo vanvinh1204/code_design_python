@@ -18,11 +18,14 @@ def setup_logger(
     log_level: str = "INFO",
     app_name: str = "app",
     file_format: str | None = None,
+    diagnose: bool = False,
 ):
     """
     Khởi tạo hệ thống ghi log tập trung.
     Hỗ trợ xuất ra cả Console và file xoay vòng (rotating file).
     Without ``sys.stdout`` (windowed exe) only the file sink is added.
+    Exception tracebacks never show the values of local variables, since they can hold
+    passwords; ``diagnose=True`` turns loguru's variable values back on (debugging only).
     """
     log_path = resolve_log_dir(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
@@ -47,7 +50,8 @@ def setup_logger(
                 sys.stdout,
                 level=log_level,
                 format="<green>{time:YY.MM.DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
-                colorize=True
+                colorize=True,
+                diagnose=diagnose,
             )
 
         # Log ra File xoay vòng theo ngày và dung lượng
@@ -60,7 +64,8 @@ def setup_logger(
             retention="30 days",
             compression="zip",
             encoding="utf-8",
-            enqueue=True
+            enqueue=True,
+            diagnose=diagnose,
         )
         return logger
     except ImportError:
