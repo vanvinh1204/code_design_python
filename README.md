@@ -31,7 +31,7 @@ dependencies = ["core-kit[config,db,auth,web]"]
 dev = ["core-kit[build]"]          # CLI corekit build/release (Nuitka), không gom vào exe
 
 [tool.uv.sources]
-core-kit = { git = "https://github.com/vanvinh1204/code_design_python.git", tag = "core_kit-v0.6.0" }
+core-kit = { git = "https://github.com/vanvinh1204/code_design_python.git", tag = "core_kit-v0.6.1" }
 ```
 
 Tag của thư viện theo dạng `core_kit-vX.Y.Z` (tag `v0.2.0` cũ vẫn giữ).
