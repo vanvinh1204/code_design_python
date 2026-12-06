@@ -1,12 +1,30 @@
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Callable, Iterator, Optional, TypeVar, Union
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from alembic.util import to_tuple
 from loguru import logger
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import URL, Connection, Engine, make_url
+from sqlalchemy.pool import NullPool
 
-from core_kit.database.base_model import Base
+from core_kit.database._redact import (
+    call_redacted,
+    mask_database_url,
+    safe_error_text,
+    url_secrets,
+)
 from core_kit.utils.paths import app_dir, bundle_dir, is_packaged
+
+DEFAULT_VERSION_TABLE = "alembic_version"
+
+_T = TypeVar("_T")
 
 
 ALEMBIC_INI_TEMPLATE = """# A generic, single database configuration.
@@ -234,7 +252,9 @@ def get_alembic_config(
     config.set_main_option("script_location", str(resolved_script_path))
 
     if db_url:
-        config.set_main_option("sqlalchemy.url", db_url)
+        # ConfigParser interpolation: a raw "%" (URL-encoded password) must be doubled,
+        # otherwise ConfigParser raises an error whose message quotes the whole URL.
+        config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
     return config
 
@@ -256,17 +276,24 @@ def apply_migrations(
             f"Vui lòng chạy 'init_migration_scaffold()' để tạo cấu trúc ban đầu."
         )
 
-    logger.info(f"Đang thực thi database migration [{revision}] cho CSDL: {db_url}")
-    try:
+    secrets = url_secrets(db_url)
+    logger.info(
+        f"Đang thực thi database migration [{revision}] cho CSDL: {mask_database_url(db_url)}"
+    )
+
+    def _upgrade() -> None:
         config = get_alembic_config(
             db_url=db_url,
             script_location=resolved_script_path,
             ini_path=ini_path,
         )
         command.upgrade(config, revision)
+
+    try:
+        call_redacted(secrets, _upgrade)
         logger.info(f"Database migration [{revision}] hoàn tất thành công.")
     except Exception as e:
-        logger.error(f"Lỗi khi thực thi database migration: {e}")
+        logger.error(f"Lỗi khi thực thi database migration: {safe_error_text(e, secrets)}")
         raise
 
 
@@ -281,11 +308,239 @@ def create_migration(
     Tạo một revision migration mới (tự động so sánh model hoặc migration rỗng).
     """
     resolved_script_path = resolve_script_location(script_location)
-    config = get_alembic_config(
-        db_url=db_url,
-        script_location=resolved_script_path,
-        ini_path=ini_path,
-    )
+
+    def _revision() -> None:
+        config = get_alembic_config(
+            db_url=db_url,
+            script_location=resolved_script_path,
+            ini_path=ini_path,
+        )
+        command.revision(config, message=message, autogenerate=autogenerate)
+
     logger.info(f"Đang tạo revision migration mới: '{message}'...")
-    command.revision(config, message=message, autogenerate=autogenerate)
+    call_redacted(url_secrets(db_url), _revision)
     logger.info(f"Đã tạo revision '{message}' thành công.")
+
+
+# ---------------------------------------------------------------------------
+# Migration Set: run, stamp and inspect one app's migrations on a connection
+# ---------------------------------------------------------------------------
+
+#: What ``MigrationSet`` accepts as a database: a connection the app opened (its open
+#: transaction, if any, is joined and never committed), an engine, or a URL.
+Bind = Union[Connection, Engine, str, URL]
+
+
+@dataclass(frozen=True)
+class MigrationStatus:
+    """Revision of a database compared with the head of a Migration Set.
+
+    ``current`` is None when the Version Table is missing or empty; ``head`` is None
+    when the Migration Set has no revision yet.
+    """
+
+    current: Optional[str]
+    head: Optional[str]
+    has_version_table: bool
+    current_is_known: bool
+
+    @property
+    def is_up_to_date(self) -> bool:
+        """The database is exactly at the head of the Migration Set."""
+        return self.current == self.head
+
+    @property
+    def needs_upgrade(self) -> bool:
+        """The database is at a known revision (or none) below the head."""
+        return self.current_is_known and self.current != self.head
+
+    @property
+    def is_ahead(self) -> bool:
+        """The database carries a revision this Migration Set does not know (a newer app wrote it)."""
+        return not self.current_is_known
+
+
+class MigrationSet:
+    """One app's Alembic migrations, run on a connection the app controls.
+
+    Only the ``versions/`` folder (and the revision files in it) is used: ``env.py`` and
+    ``alembic.ini`` are not loaded, so the set needs no SQLAlchemy model and no
+    ``core_kit`` ``Base``. Each app sharing a database picks its own Version Table.
+
+    ``script_location`` is resolved like ``apply_migrations`` does: an absolute path is
+    used as is; a relative one is looked up in the Bundle Dir, then the App Dir (next to
+    the exe) of a packaged app, then the current directory.
+
+    Every method takes a ``bind``:
+
+    - ``Connection``: used as is. If it is in a transaction (``conn.begin()``,
+      ``engine.begin()`` or SQLAlchemy's autobegin), the work joins that transaction and
+      nothing is committed or rolled back here, so the app can group several steps (its
+      own SQL, ``stamp``, ``upgrade``) and commit or roll back once. Without an open
+      transaction, ``upgrade``/``stamp`` begin and commit their own, and the read-only
+      methods leave the connection outside any transaction.
+    - ``Engine``, URL string or ``sqlalchemy.engine.URL``: one connection is opened;
+      ``upgrade``/``stamp`` run in one transaction committed at the end.
+
+    The database password never appears in log lines or exception messages: an error
+    whose text would contain it is raised as ``RedactedDatabaseError`` instead.
+    """
+
+    def __init__(
+        self,
+        script_location: Union[str, Path] = "migrations",
+        *,
+        version_table: str = DEFAULT_VERSION_TABLE,
+    ) -> None:
+        if not isinstance(version_table, str) or not version_table.strip():
+            raise ValueError("version_table phải là tên bảng không rỗng.")
+        resolved = resolve_script_location(script_location)
+        if not resolved.is_dir():
+            raise FileNotFoundError(f"Không tìm thấy thư mục migration tại: '{resolved}'.")
+        self.script_location: Path = resolved
+        self.version_table: str = version_table
+        self._config = Config()
+        self._config.set_main_option("script_location", str(resolved).replace("%", "%%"))
+        self._config.set_main_option("path_separator", "os")
+
+    def __repr__(self) -> str:
+        return f"MigrationSet({str(self.script_location)!r}, version_table={self.version_table!r})"
+
+    # -- read-only -----------------------------------------------------------------
+
+    def head(self) -> Optional[str]:
+        """Head revision of the Migration Set; reads the revision files only, no database."""
+        return self._script().get_current_head()
+
+    def current(self, bind: Bind) -> Optional[str]:
+        """Revision recorded in this set's Version Table; None when missing or empty. Writes nothing."""
+        return self._execute(bind, False, self._read_current)
+
+    def status(self, bind: Bind) -> MigrationStatus:
+        """Current revision of the database against the head of the set. Runs no migration, writes nothing."""
+
+        def _status(conn: Connection) -> MigrationStatus:
+            script = self._script()
+            current = self._read_current(conn)
+            return MigrationStatus(
+                current=current,
+                head=script.get_current_head(),
+                has_version_table=inspect(conn).has_table(self.version_table),
+                current_is_known=current is None or _is_known_revision(script, current),
+            )
+
+        return self._execute(bind, False, _status)
+
+    # -- writes --------------------------------------------------------------------
+
+    def upgrade(self, bind: Bind, revision: str = "head") -> None:
+        """Run the revisions between the database's current revision and ``revision``."""
+        self._execute(bind, True, lambda conn: self._run(conn, "upgrade", revision))
+
+    def stamp(self, bind: Bind, revision: str = "head") -> None:
+        """Record ``revision`` in the Version Table without running any migration.
+
+        Used to bring a database whose tables already exist under this Migration Set.
+        """
+        self._execute(bind, True, lambda conn: self._run(conn, "stamp", revision))
+
+    # -- internals -----------------------------------------------------------------
+
+    def _script(self) -> ScriptDirectory:
+        return ScriptDirectory.from_config(self._config)
+
+    def _read_current(self, conn: Connection) -> Optional[str]:
+        context = MigrationContext.configure(conn, opts={"version_table": self.version_table})
+        return context.get_current_revision()
+
+    def _execute(self, bind: Bind, write: bool, work: Callable[[Connection], _T]) -> _T:
+        """Run ``work`` on a connection for ``bind``, keeping the password out of any error."""
+
+        def _with_connection() -> _T:
+            with _open_connection(bind, write) as conn:
+                return work(conn)
+
+        return call_redacted(_bind_secrets(bind), _with_connection)
+
+    def _run(self, conn: Connection, action: str, revision: str) -> None:
+        """Run Alembic's ``upgrade`` or ``stamp`` step on ``conn`` without loading ``env.py``."""
+        script = self._script()
+
+        # Same step builders as alembic.command.upgrade / alembic.command.stamp.
+        def _upgrade_steps(heads: Any, _context: MigrationContext) -> Any:
+            return script._upgrade_revs(revision, heads)
+
+        def _stamp_steps(heads: Any, _context: MigrationContext) -> Any:
+            return script._stamp_revs(to_tuple(revision), heads)
+
+        before = self._read_current(conn)
+        with EnvironmentContext(
+            self._config,
+            script,
+            fn=_upgrade_steps if action == "upgrade" else _stamp_steps,
+            as_sql=False,
+            destination_rev=revision,
+        ) as env:
+            env.configure(
+                connection=conn,
+                target_metadata=None,
+                version_table=self.version_table,
+                # SQLite needs batch mode for ALTER/DROP COLUMN.
+                render_as_batch=conn.dialect.name == "sqlite",
+            )
+            with env.begin_transaction():
+                env.run_migrations()
+        after = self._read_current(conn)
+        label = "Migration" if action == "upgrade" else "Ghi nhận phiên bản"
+        logger.info(
+            f"{label} [{self.version_table}]: {before or '(chưa ghi phiên bản)'} -> {after or '(trống)'}"
+        )
+
+
+def _bind_secrets(bind: Bind) -> tuple[str, ...]:
+    if isinstance(bind, Connection):
+        return url_secrets(bind.engine.url)
+    if isinstance(bind, Engine):
+        return url_secrets(bind.url)
+    return url_secrets(bind)
+
+
+@contextmanager
+def _open_connection(bind: Bind, write: bool) -> Iterator[Connection]:
+    """Yield a connection for ``bind``; writes run in one transaction.
+
+    An app-owned connection that is already in a transaction is used as is: the work
+    joins that transaction and is neither committed nor rolled back here. Otherwise a
+    write gets its own transaction (committed on success), and a read leaves the
+    connection out of any transaction it had to begin.
+    """
+    if isinstance(bind, Connection):
+        if bind.in_transaction():
+            yield bind
+        elif write:
+            with bind.begin():
+                yield bind
+        else:
+            try:
+                yield bind
+            finally:
+                if bind.in_transaction():
+                    bind.rollback()
+        return
+    if isinstance(bind, Engine):
+        engine, owned = bind, False
+    else:
+        engine, owned = create_engine(make_url(bind), poolclass=NullPool), True
+    try:
+        with (engine.begin() if write else engine.connect()) as conn:
+            yield conn
+    finally:
+        if owned:
+            engine.dispose()
+
+
+def _is_known_revision(script: ScriptDirectory, revision: str) -> bool:
+    try:
+        return script.get_revision(revision) is not None
+    except Exception:
+        return False

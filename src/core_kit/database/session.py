@@ -1,7 +1,9 @@
 from contextlib import contextmanager
-from typing import Generator
+from typing import Generator, Optional
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
+
+from core_kit.database._redact import call_redacted, url_secrets
 
 
 class DatabaseManager:
@@ -18,11 +20,14 @@ class DatabaseManager:
             # Cần thiết cho SQLite khi dùng đa luồng (Multi-threading trong PySide6 / FastAPI)
             connect_args["check_same_thread"] = False
 
-        self.engine = create_engine(
+        # An invalid URL must not put the password into the exception message.
+        self.engine = call_redacted(
+            url_secrets(db_url),
+            create_engine,
             db_url,
             echo=echo,
             pool_pre_ping=pool_pre_ping,
-            connect_args=connect_args
+            connect_args=connect_args,
         )
         self.session_factory = sessionmaker(
             autocommit=False,
@@ -41,7 +46,7 @@ class DatabaseManager:
         self,
         script_location: str = "migrations",
         revision: str = "head",
-        ini_path: str = None,
+        ini_path: Optional[str] = None,
     ) -> None:
         """
         Thực thi tự động database migration lên phiên bản chỉ định (mặc định 'head').
