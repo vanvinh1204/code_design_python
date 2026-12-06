@@ -4,6 +4,18 @@ Thư viện nền tảng module dùng chung cho các ứng dụng Web FastAPI v�
 
 ## Language
 
+**Bộ migration (Migration Set)**:
+Thư mục `versions/` chứa chuỗi revision Alembic của một app, cùng một Bảng phiên bản; trong code là `MigrationSet`. Hai app dùng chung một DB thì có hai bộ migration riêng.
+_Avoid_: migration folder, alembic env
+
+**Bảng phiên bản (Version Table)**:
+Bảng một dòng trong DB ghi revision mà Bộ migration của một app đã áp dụng; mặc định `alembic_version`, mỗi app dùng chung DB đặt tên riêng.
+_Avoid_: alembic table, schema version table
+
+**Ghi nhận phiên bản (stamp)**:
+Ghi một revision vào Bảng phiên bản mà không chạy migration nào, dùng để đưa một DB đã có bảng vào Bộ migration.
+_Avoid_: mark version, fake migration
+
 **PCL 5 Raster**:
 Luồng dữ liệu đồ họa nhị phân (1-bit monochrome) đóng gói theo chuẩn Printer Command Language Level 5 để nạp trực tiếp vào bộ đệm điểm ảnh của máy in laser.
 _Avoid_: PostScript, GDI raster, bitmap dump

@@ -9,6 +9,20 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- **`MigrationSet`** (`core_kit.database`): bộ migration Alembic của một app, chạy trên kết nối do app điều khiển. Chỉ dùng thư mục `versions/`; không nạp `env.py` hay `alembic.ini`, nên không cần model SQLAlchemy và không dính lớp `Base` của `core_kit`.
+  - `MigrationSet(script_location="migrations", *, version_table="alembic_version")`: thư mục tìm như `apply_migrations` (đường dẫn tuyệt đối dùng nguyên; đường dẫn tương đối tìm trong Bundle Dir, rồi App Dir cạnh exe khi đã đóng gói, rồi thư mục hiện tại). Thiếu thư mục thì `FileNotFoundError` ngay lúc tạo; `version_table` rỗng thì `ValueError`.
+  - **Bảng phiên bản** đặt riêng cho từng app (`version_table`), mặc định `alembic_version` (`DEFAULT_VERSION_TABLE`): hai app dùng chung một DB không ghi đè phiên bản của nhau.
+  - `upgrade(bind, revision="head")`: chạy các revision còn thiếu. `stamp(bind, revision="head")`: **ghi nhận phiên bản** cho DB đã có bảng mà không chạy migration nào.
+  - `head()`: phiên bản đích, chỉ đọc file revision, không cần DB. `current(bind)` và `status(bind)` (trả `MigrationStatus` gồm `current`, `head`, `has_version_table`, `current_is_known`, và `is_up_to_date`, `needs_upgrade`, `is_ahead`): hỏi phiên bản hiện tại so với phiên bản đích, không chạy migration, không ghi gì. `is_ahead` là DB mang phiên bản mà bộ migration không biết (app cũ mở DB đã được bản mới nâng cấp).
+  - `bind` là `Connection`, `Engine`, chuỗi URL hoặc `sqlalchemy.engine.URL`. `Connection` đang trong giao dịch (`conn.begin()`, `engine.begin()` hay autobegin) thì công việc nhập vào giao dịch đó, không commit, không rollback: app gộp bước của mình, `stamp` và `upgrade` vào một giao dịch rồi tự commit hoặc rollback một lần. `Connection` chưa có giao dịch: `upgrade`/`stamp` tự mở và commit; các hàm chỉ đọc trả kết nối về trạng thái ngoài giao dịch. `Engine`/URL: mở một kết nối, `upgrade`/`stamp` chạy trong một giao dịch.
+- `mask_database_url(url)`: chuỗi kết nối an toàn để ghi log (mật khẩu và giá trị tham số query kiểu `password` thành `***`; chuỗi không đọc được thì trả một nhãn cố định, không lặp lại chuỗi gốc).
+- `RedactedDatabaseError`: ném thay cho một lỗi mà nội dung (hoặc lỗi gốc trong chuỗi `__cause__`/`__context__`) chứa mật khẩu DB; thông điệp giữ nguyên nội dung với mật khẩu đã che, `original_type` là tên lớp lỗi gốc, không giữ tham chiếu tới lỗi gốc. Lỗi không chứa mật khẩu giữ nguyên kiểu như trước.
+
+### Đã sửa (Fixed)
+- `apply_migrations` / `DatabaseManager.migrate` không còn ghi nguyên chuỗi kết nối (kể cả mật khẩu) vào log: dòng log dùng `mask_database_url`; dòng log lỗi che mật khẩu; lỗi có chứa mật khẩu được ném thành `RedactedDatabaseError`. Cùng cơ chế cho `create_migration` và cho lúc `DatabaseManager` tạo engine. `MigrationSet` không ghi chuỗi kết nối vào log.
+- `apply_migrations`, `create_migration`, `get_alembic_config` nhận chuỗi kết nối có ký tự `%` (mật khẩu đã URL-encode): trước đây `ConfigParser` của Alembic từ chối và ném lỗi trích nguyên chuỗi kết nối. Nay `%` được nhân đôi khi ghi vào cấu hình Alembic. Lưu ý: nếu app đã tự nhân đôi `%` để lách lỗi cũ thì bỏ bước đó.
+
 ---
 
 ## [0.6.1] - 2026-12-04

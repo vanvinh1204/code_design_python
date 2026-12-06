@@ -122,6 +122,39 @@ with db_manager.session_scope() as session:
 #     return db.query(Product).all()
 ```
 
+#### Bộ migration chạy trên kết nối của app (`MigrationSet`)
+
+Dùng khi app không có model SQLAlchemy, khi DB đang chạy cần đưa vào Alembic, hay khi hai app dùng chung một DB. `MigrationSet` chỉ đọc thư mục `versions/` (không nạp `env.py`, `alembic.ini`, không cần `Base`); mỗi app đặt **Bảng phiên bản** riêng.
+
+```python
+from sqlalchemy import create_engine
+from core_kit.database import MigrationSet
+
+migrations = MigrationSet("migrations", version_table="alembic_version_invoice")
+# "migrations" tương đối: khi đã đóng gói tìm trong Bundle Dir rồi App Dir (cạnh exe), khi dev tìm trong thư mục hiện tại.
+# Có thể truyền đường dẫn tuyệt đối, ví dụ app_dir() / "migrations".
+
+engine = create_engine(url)          # url ghép trong bộ nhớ, không ghi log; MigrationSet nhận cả chuỗi URL
+
+# Kiểm tra lúc khởi động: không chạy migration, không ghi gì
+status = migrations.status(engine)    # current, head, has_version_table, current_is_known
+if status.is_ahead:          ...      # DB do bản app mới hơn nâng cấp
+elif status.needs_upgrade:   ...      # yêu cầu chạy cập nhật
+migrations.head()                     # phiên bản đích, chỉ đọc file revision
+
+# Cập nhật nhiều bước trong MỘT giao dịch do app mở
+with engine.begin() as conn:
+    if not status.has_version_table and db_has_business_tables(conn):
+        adopt_legacy_schema(conn)     # SQL của app đưa DB cũ về lược đồ gốc
+        migrations.stamp(conn, "0001")   # ghi nhận phiên bản, không chạy migration
+    migrations.upgrade(conn)          # chạy phần còn thiếu tới head
+# lỗi ở bất kỳ bước nào -> rollback toàn bộ (PostgreSQL hỗ trợ DDL trong giao dịch)
+```
+
+- `bind` của mọi hàm là `Connection`, `Engine`, chuỗi URL hoặc `sqlalchemy.engine.URL`. `Connection` đang trong giao dịch: nhập vào giao dịch đó, không commit. Không có giao dịch: `upgrade` / `stamp` tự mở và commit.
+- Mật khẩu DB không xuất hiện trong log hay thông điệp lỗi: lỗi nào có nội dung chứa mật khẩu được ném thành `RedactedDatabaseError` (đã che). Cần ghi chuỗi kết nối thì dùng `mask_database_url(url)`.
+- Thư mục migration của app đóng gói phải mang theo file `.py` của `versions/`.
+
 
 ### 2.3. Thiết bị in ấn mạng (`core_kit.devices`)
 
