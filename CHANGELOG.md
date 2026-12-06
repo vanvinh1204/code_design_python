@@ -9,6 +9,10 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+---
+
+## [0.7.0] - 2026-12-06
+
 ### Đã thêm (Added)
 - **`MigrationSet`** (`core_kit.database`): bộ migration Alembic của một app, chạy trên kết nối do app điều khiển. Chỉ dùng thư mục `versions/`; không nạp `env.py` hay `alembic.ini`, nên không cần model SQLAlchemy và không dính lớp `Base` của `core_kit`.
   - `MigrationSet(script_location="migrations", *, version_table="alembic_version")`: thư mục tìm như `apply_migrations` (đường dẫn tuyệt đối dùng nguyên; đường dẫn tương đối tìm trong Bundle Dir, rồi App Dir cạnh exe khi đã đóng gói, rồi thư mục hiện tại). Thiếu thư mục thì `FileNotFoundError` ngay lúc tạo; `version_table` rỗng thì `ValueError`.
