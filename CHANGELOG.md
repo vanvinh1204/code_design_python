@@ -9,6 +9,12 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Đã thêm (Added)
+- `DatabaseManager` dùng được cho app desktop nhiều luồng chạy câu lệnh trên `Connection`, không qua ORM:
+  - Tham số chỉ-từ-khóa mới `pool_size`, `max_overflow`, `pool_timeout` (số giây chờ kết nối rảnh trước khi nhận `sqlalchemy.exc.TimeoutError`), chuyển thẳng cho nhóm kết nối. Bỏ trống (mặc định `None`) thì giữ mặc định của SQLAlchemy như v0.7.0; SQLite trong bộ nhớ (nhóm không nhận các tham số này) vẫn chạy khi không truyền.
+  - `db_url` nhận cả `sqlalchemy.engine.URL` ghép trong bộ nhớ, không buộc ghép thành chuỗi có mật khẩu. `migrate()` nhận cả hai dạng. Mật khẩu không vào log (kể cả `echo=True`) hay `repr` của engine/URL; lỗi lúc tạo engine có chứa mật khẩu vẫn được ném thành `RedactedDatabaseError`.
+  - Thời gian chờ kết nối của driver đặt trong URL (ví dụ `query={"connect_timeout": "5"}` với `psycopg`); `pool_pre_ping` vẫn bật mặc định; `db.engine.dispose()` đóng nhóm cũ trước khi tạo manager mới khi đổi thiết lập kết nối. README mục 2.2 có ví dụ.
+
 ---
 
 ## [0.7.0] - 2026-12-06

@@ -122,6 +122,32 @@ with db_manager.session_scope() as session:
 #     return db.query(Product).all()
 ```
 
+#### App nhiều luồng dùng `Connection`, không ORM
+
+`DatabaseManager` nhận chuỗi URL hoặc `sqlalchemy.engine.URL` ghép trong bộ nhớ (`str`/`repr` của nó che mật khẩu, nên không phải ghép thành chuỗi có mật khẩu). Ba tham số chỉ-từ-khóa của nhóm kết nối: `pool_size`, `max_overflow`, `pool_timeout` (số giây một lời gọi chờ kết nối rảnh trước khi nhận `sqlalchemy.exc.TimeoutError`); bỏ trống thì giữ mặc định của SQLAlchemy (5, 10, 30 giây). `pool_pre_ping` mặc định bật: kết nối chết (PostgreSQL khởi động lại, mạng chập chờn) được thay trước khi cho mượn.
+
+```python
+from sqlalchemy import text
+from sqlalchemy.engine import URL
+from core_kit.database import DatabaseManager
+
+url = URL.create("postgresql+psycopg", username=user, password=password, host=host, port=5432,
+                 database=name, query={"connect_timeout": "5"})   # thời gian chờ kết nối của libpq
+db = DatabaseManager(url, pool_size=4, max_overflow=4, pool_timeout=5)
+
+# Mỗi lần gọi mượn một kết nối, chạy một câu lệnh, commit hoặc không, rồi trả về nhóm.
+# Trả về mà chưa commit thì giao dịch được rollback: kết nối trong nhóm không còn giao dịch mở.
+with db.engine.connect() as conn:
+    rows = conn.execute(text("SELECT id FROM item WHERE name = :name"), {"name": name}).all()
+    conn.commit()            # chỉ khi câu lệnh có ghi
+
+# Người dùng đổi thiết lập kết nối: đóng nhóm cũ rồi tạo manager mới.
+db.engine.dispose()
+db = DatabaseManager(new_url, pool_size=4, max_overflow=4, pool_timeout=5)
+```
+
+`db.engine` an toàn khi nhiều luồng dùng chung. Mật khẩu không vào log (kể cả `echo=True`) hay `repr` của engine/URL; URL sai thì lỗi được ném thành `RedactedDatabaseError` nếu nội dung có mật khẩu. `migrate()` nhận cả hai dạng URL.
+
 #### Bộ migration chạy trên kết nối của app (`MigrationSet`)
 
 Dùng khi app không có model SQLAlchemy, khi DB đang chạy cần đưa vào Alembic, hay khi hai app dùng chung một DB. `MigrationSet` chỉ đọc thư mục `versions/` (không nạp `env.py`, `alembic.ini`, không cần `Base`); mỗi app đặt **Bảng phiên bản** riêng.
