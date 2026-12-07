@@ -9,6 +9,10 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+---
+
+## [0.8.0] - 2026-12-07
+
 ### Đã thêm (Added)
 - `DatabaseManager` dùng được cho app desktop nhiều luồng chạy câu lệnh trên `Connection`, không qua ORM:
   - Tham số chỉ-từ-khóa mới `pool_size`, `max_overflow`, `pool_timeout` (số giây chờ kết nối rảnh trước khi nhận `sqlalchemy.exc.TimeoutError`), chuyển thẳng cho nhóm kết nối. Bỏ trống (mặc định `None`) thì giữ mặc định của SQLAlchemy như v0.7.0; SQLite trong bộ nhớ (nhóm không nhận các tham số này) vẫn chạy khi không truyền.
