@@ -18,6 +18,7 @@ from db_fakes import (
     write_revision,
 )
 from sqlalchemy import text
+from sqlalchemy.engine import URL
 
 from core_kit.database import (
     DatabaseManager,
@@ -155,6 +156,50 @@ def test_database_manager_invalid_url_error_has_no_password():
         DatabaseManager(f"postgresql+nosuchdriver://app:{PASSWORD}@db.local/parking")
 
     assert_no_password(exception_texts(caught.value))
+
+
+def _password_url_object(db_file, password: str = PASSWORD) -> URL:
+    return URL.create("sqlite+pwtest", username="dbuser", password=password, database=str(db_file))
+
+
+def test_database_manager_url_object_keeps_password_out_of_echo_and_repr(tmp_path, capfd):
+    with capture_all_logs() as logs:
+        db = DatabaseManager(_password_url_object(tmp_path / "echo.db"), echo=True, pool_size=1)
+        try:
+            with db.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            shown = "\n".join([repr(db.engine), str(db.engine.url), repr(db.engine.url), str(db.db_url)])
+        finally:
+            db.engine.dispose()
+
+    assert "SELECT 1" in logs.text  # echo did log
+    assert_no_password(logs.text)
+    assert_no_password(shown)
+    out, err = capfd.readouterr()
+    assert_no_password(out + err)
+
+
+def test_database_manager_invalid_url_object_error_has_no_password():
+    with pytest.raises(Exception) as caught:
+        DatabaseManager(URL.create("postgresql+nosuchdriver", username="app", password=PASSWORD, host="db.local"))
+
+    assert_no_password(exception_texts(caught.value))
+
+
+def test_database_manager_migrate_with_url_object(tmp_path, capfd):
+    migrations = _scaffold(tmp_path)
+    db = DatabaseManager(_password_url_object(tmp_path / "dmurl.db"))
+
+    with capture_all_logs() as logs:
+        db.migrate(script_location=str(migrations), ini_path=str(tmp_path / "alembic.ini"))
+
+    assert "dbuser:***@" in logs.text
+    assert_no_password(logs.text)
+    out, err = capfd.readouterr()
+    assert_no_password(out + err)
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "001"
+    db.engine.dispose()
 
 
 def test_database_manager_migrate_with_password_url(tmp_path):

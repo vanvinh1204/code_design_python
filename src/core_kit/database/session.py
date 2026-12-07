@@ -1,24 +1,54 @@
 from contextlib import contextmanager
-from typing import Generator, Optional
+from typing import Any, Generator, Optional
 from sqlalchemy import create_engine
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
 
-from core_kit.database._redact import call_redacted, url_secrets
+from core_kit.database._redact import call_redacted, parse_url, url_secrets
 
 
 class DatabaseManager:
     """
     Quản lý vòng đời kết nối cơ sở dữ liệu và phiên làm việc (Session).
     Cung cấp Seam quản lý phiên chuẩn hóa duy nhất dùng cho cả FastAPI và PySide6.
+
+    ``db_url`` is a URL string or a ``sqlalchemy.engine.URL`` built in memory (its
+    ``str``/``repr`` mask the password). ``pool_size``, ``max_overflow`` and
+    ``pool_timeout`` (seconds a caller waits for a free connection before
+    ``sqlalchemy.exc.TimeoutError``) go to the connection pool; left as None they keep
+    SQLAlchemy's defaults. The engine (``self.engine``) is thread-safe and can be used
+    without ORM sessions (``with db.engine.connect() as conn``); ``self.engine.dispose()``
+    closes its pooled connections, e.g. before building a new manager with new settings.
     """
 
-    def __init__(self, db_url: str, echo: bool = False, pool_pre_ping: bool = True):
+    def __init__(
+        self,
+        db_url: str | URL,
+        echo: bool = False,
+        pool_pre_ping: bool = True,
+        *,
+        pool_size: int | None = None,
+        max_overflow: int | None = None,
+        pool_timeout: float | None = None,
+    ):
         self.db_url = db_url
 
         connect_args = {}
-        if db_url.startswith("sqlite"):
+        parsed = parse_url(db_url)
+        if parsed is not None and parsed.get_backend_name() == "sqlite":
             # Cần thiết cho SQLite khi dùng đa luồng (Multi-threading trong PySide6 / FastAPI)
             connect_args["check_same_thread"] = False
+
+        # Only the options the caller set: some pools (SQLite in-memory) reject the others.
+        pool_options: dict[str, Any] = {
+            name: value
+            for name, value in (
+                ("pool_size", pool_size),
+                ("max_overflow", max_overflow),
+                ("pool_timeout", pool_timeout),
+            )
+            if value is not None
+        }
 
         # An invalid URL must not put the password into the exception message.
         self.engine = call_redacted(
@@ -28,6 +58,7 @@ class DatabaseManager:
             echo=echo,
             pool_pre_ping=pool_pre_ping,
             connect_args=connect_args,
+            **pool_options,
         )
         self.session_factory = sessionmaker(
             autocommit=False,
@@ -54,8 +85,15 @@ class DatabaseManager:
         """
         from core_kit.database.migration import apply_migrations
 
+        # apply_migrations takes a string; the rendered URL stays in memory and its
+        # password is masked in every log line and error (see _redact).
+        db_url = (
+            self.db_url.render_as_string(hide_password=False)
+            if isinstance(self.db_url, URL)
+            else self.db_url
+        )
         apply_migrations(
-            db_url=self.db_url,
+            db_url=db_url,
             script_location=script_location,
             revision=revision,
             ini_path=ini_path,
