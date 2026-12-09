@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from core_kit import __version__ as CORE_KIT_VERSION
-from core_kit.cli.build import RELEASE, build_all, output_dir, validate_target
+from core_kit.cli.build import RELEASE, build_all, check_environment, output_dir, validate_target
 from core_kit.cli.menu import choose, confirm
 from core_kit.cli.ports import CorekitError, Ports, ProcessResult
 from core_kit.cli.project import BuildTarget, Project
@@ -177,6 +177,7 @@ def _check_inputs(project: Project, version: str, ports: Ports) -> None:
     for item in project.release_include:
         if not (project.root / item).exists():
             raise CorekitError(f"[tool.corekit.release].include: không tìm thấy '{item}'.")
+    check_environment(project)
     for target in project.targets:
         validate_target(project, target)
     changelog = project.root / "CHANGELOG.md"

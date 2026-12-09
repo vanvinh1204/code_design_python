@@ -10,7 +10,11 @@ Cách dùng (trong thư mục app, ví dụ `apps/<tên>/`):
         --bump patch|minor|major|keep    chọn version không qua menu
         --publish / --no-publish         đẩy (hoặc không) lên GitHub Release không qua câu hỏi
 
-Cấu hình đọc từ [[tool.corekit.build.targets]] và [tool.corekit.release] trong pyproject.toml.
+Cấu hình đọc từ [[tool.corekit.build.targets]], [tool.corekit.build] (company, report),
+[tool.corekit.build.nuitka] (môi trường cho Nuitka: cache_dir, downloads_dir, temp_dir,
+update_check, downloads, python_path, required_paths, env) và [tool.corekit.release] trong
+pyproject.toml. Thiếu thứ đã khai là bắt buộc thì lệnh dừng trước khi gọi Nuitka.
+Chế độ Giao khách không chép .env, chỉ chép .env.example. Chi tiết: README mục 2.9.
 Tuân thủ quy tắc dự án: không dùng argparse.
 """
 

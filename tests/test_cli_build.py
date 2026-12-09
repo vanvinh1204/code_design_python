@@ -82,6 +82,28 @@ def test_env_example_copied_with_warning_when_env_missing(app):
     assert "Cảnh báo" in env.output and ".env" in env.output
 
 
+def test_release_build_never_copies_real_env(app):
+    env = FakeEnv()
+    assert main(["build", "--release"], env.ports) == 0
+
+    out = app / "build" / "release" / "MyApp"
+    assert not (out / ".env").exists()
+    assert (out / ".env.example").read_text(encoding="utf-8") == "SECRET=\n"
+    assert "SECRET=real" not in env.output
+    assert "không chép .env" in env.output
+
+
+def test_release_build_without_env_example_warns_and_still_skips_env(app):
+    (app / ".env.example").unlink()
+    env = FakeEnv()
+    assert main(["build", "--release"], env.ports) == 0
+
+    out = app / "build" / "release" / "MyApp"
+    assert not (out / ".env").exists()
+    assert not (out / ".env.example").exists()
+    assert "Cảnh báo" in env.output and ".env.example" in env.output
+
+
 def test_old_output_removed_before_build(app):
     stale = app / "build" / "release" / "MyApp" / "stale.txt"
     stale.parent.mkdir(parents=True)

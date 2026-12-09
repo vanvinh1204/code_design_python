@@ -45,6 +45,9 @@ class FakeEnv:
         self.lines: list[str] = []
         self.prompts: list[str] = []
         self.commands: list[list[str]] = []
+        # Per command, parallel to `commands`: the `env` keyword (None when not passed) and `no_input`.
+        self.envs: list[dict[str, str] | None] = []
+        self.no_inputs: list[bool] = []
 
     # ---- cổng ----
     def ask(self, prompt: str) -> str:
@@ -60,10 +63,17 @@ class FakeEnv:
         return f"C:/bin/{program}.exe" if program in self.installed else None
 
     def run(
-        self, cmd: Sequence[str], cwd: Path, capture: bool = False
+        self,
+        cmd: Sequence[str],
+        cwd: Path,
+        capture: bool = False,
+        env: dict[str, str] | None = None,
+        no_input: bool = False,
     ) -> ProcessResult:
         cmd = list(cmd)
         self.commands.append(cmd)
+        self.envs.append(None if env is None else dict(env))
+        self.no_inputs.append(no_input)
         if cmd[:3] == [PYTHON, "-m", "nuitka"]:
             return self._nuitka(cmd)
         best: tuple[str, ...] | None = None
@@ -108,12 +118,24 @@ class FakeEnv:
             dist.mkdir(parents=True, exist_ok=True)
             (dist / filename).write_bytes(b"MZ standalone")
             (dist / "python312.dll").write_bytes(b"dll")
+        report = _opt(cmd, "--report")
+        if report:
+            Path(report).write_text("<nuitka-compilation-report/>\n", encoding="utf-8")
         return ProcessResult(0, "", "")
 
     # ---- tiện ích cho test ----
     @property
     def nuitka_calls(self) -> list[list[str]]:
         return [c for c in self.commands if c[:3] == [PYTHON, "-m", "nuitka"]]
+
+    @property
+    def nuitka_envs(self) -> list[dict[str, str] | None]:
+        """The `env` keyword of each Nuitka call (None: inherited environment unchanged)."""
+        return [e for c, e in zip(self.commands, self.envs, strict=True) if c[:3] == [PYTHON, "-m", "nuitka"]]
+
+    @property
+    def nuitka_no_inputs(self) -> list[bool]:
+        return [n for c, n in zip(self.commands, self.no_inputs, strict=True) if c[:3] == [PYTHON, "-m", "nuitka"]]
 
     def commands_starting(self, *prefix: str) -> list[list[str]]:
         return [c for c in self.commands if tuple(c[: len(prefix)]) == prefix]

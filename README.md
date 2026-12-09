@@ -631,11 +631,12 @@ plaintext = decrypt_val(ciphertext)
 
 ### 2.9. Đóng gói exe và phát hành bản giao khách (`corekit build` / `corekit release`)
 
-Cài `core-kit[build]` vào dependency group `dev` của app (xem mục 1), rồi chạy trong thư mục app (`apps/<tên>/`). Lệnh chỉ đọc `pyproject.toml` ở thư mục hiện tại. Backend đóng gói duy nhất là **Nuitka**; lần đầu Nuitka tự tải trình biên dịch C (MinGW64) nếu máy chưa có.
+Cài `core-kit[build]` vào dependency group `dev` của app (xem mục 1), rồi chạy trong thư mục app (`apps/<tên>/`). Lệnh chỉ đọc `pyproject.toml` ở thư mục hiện tại. Backend đóng gói duy nhất là **Nuitka**; mặc định Nuitka tự tải công cụ còn thiếu (trình biên dịch C MinGW64, Dependency Walker), tắt được bằng `downloads = false` (xem dưới).
 
 ```toml
 [tool.corekit.build]
 company = "Công ty ABC"              # tùy chọn, ghi vào thông tin file exe
+report = "build/reports/{target}-{mode}.xml"  # tùy chọn: báo cáo build Nuitka (--report) cho mọi target
 
 [[tool.corekit.build.targets]]      # lặp khối này cho mỗi exe (ví dụ UI + tool CLI)
 name = "MyApp"                       # tên exe và tên sản phẩm
@@ -643,17 +644,48 @@ entry = "main.py"                    # mặc định main.py (chuẩn v1.2.0)
 icon = "assets/icon.ico"
 windowed = true                      # app giao diện, không hiện cửa sổ cmd
 onefile = false                      # true: một file exe duy nhất
-datas = ["assets/"]                  # dữ liệu chỉ đọc gom vào bản build (thư mục hoặc file)
+datas = [                            # dữ liệu chỉ đọc gom vào bản build (thư mục hoặc file)
+    "assets/",                       #   chuỗi: giữ đúng đường dẫn nguồn trong bản build
+    { src = "src/my_app/ui", dest = "ui" },   # bảng: đổi đích (tương đối trong bản build)
+]
 plugins = ["pyside6"]                # plugin Nuitka, khai tường minh
-copy = ["models/"]                   # chép nguyên vẹn ra cạnh exe, khách sửa/thay được
+copy = [                             # chép nguyên vẹn ra cạnh exe, khách sửa/thay được
+    "models/",
+    { src = "deploy/special_price.txt", dest = "special_price.txt" },
+]
 extra_args = []                      # truyền thẳng cho Nuitka khi schema không đủ
+# report = "build/probe-report.xml"  # tùy chọn: thay report chung cho riêng target này
+
+[tool.corekit.build.nuitka]          # tùy chọn: môi trường của máy build cho Nuitka (v0.9.0)
+cache_dir = "D:/nuitka/cache"        # NUITKA_CACHE_DIR; thiếu thì corekit tạo
+downloads_dir = "D:/nuitka/downloads"  # NUITKA_CACHE_DIR_DOWNLOADS (công cụ tải sẵn); thiếu thì dừng
+temp_dir = "D:/nuitka/tmp"           # TMP và TEMP; thiếu thì corekit tạo
+update_check = false                 # false: NUITKA_UPDATE_CHECK=never
+downloads = false                    # false: không truyền --assume-yes-for-downloads, Nuitka không tự tải
+python_path = ["src"]                # PYTHONPATH (thay hẳn giá trị của shell); thiếu thư mục thì dừng
+required_paths = ["{downloads_dir}/depends/x86_64/depends.exe"]  # phải có trước khi build; thiếu thì dừng
+env = { YOLO_AUTOINSTALL = "False" } # biến khác cho tiến trình Nuitka
 
 [tool.corekit.release]
 include = ["docs/HUONG_DAN.pdf"]     # tài liệu đi kèm bản giao khách
 health_path = "/health"             # đường dẫn health ghi vào release.json (mặc định /health, phải bắt đầu bằng /)
 ```
 
-**`uv run corekit build`** hỏi chế độ (Enter = giao khách) và, khi có nhiều target, target cần build (Enter = tất cả). Kết quả ở `build/<fast|release>/<name>/`, đã kèm `.env` (hoặc `.env.example` nếu chưa có `.env`) và các mục `copy` — bấm exe là chạy.
+**`uv run corekit build`** hỏi chế độ (Enter = giao khách) và, khi có nhiều target, target cần build (Enter = tất cả). Kết quả ở `build/<fast|release>/<name>/` kèm các mục `copy` — bấm exe là chạy:
+
+- chế độ Nhanh chép `.env` của app (hoặc `.env.example` nếu chưa có `.env`);
+- chế độ Giao khách **không bao giờ chép `.env`** (cấu hình thật của máy build), chỉ chép `.env.example`: tạo `.env` cạnh exe trước khi chạy (từ v0.9.0).
+
+`datas` và `copy` nhận chuỗi (đích = đường dẫn nguồn, như trước) hoặc bảng `{ src = "...", dest = "..." }`; `dest` là đường dẫn tương đối nằm trong thư mục kết quả (không tuyệt đối, không `..`). Không khai `.env` hay thư mục runtime (`data`, `logs`, `secrets`) ở nguồn lẫn đích.
+
+**Môi trường cho Nuitka** (`[tool.corekit.build.nuitka]`, mọi khóa tùy chọn): app khai một lần trong `pyproject.toml`, không phải đặt biến trong shell. Đường dẫn tương đối tính từ thư mục app.
+
+- Trước khi gọi Nuitka (cho bất kỳ target nào, và ở `corekit release` trước khi đổi version), lệnh kiểm: `downloads_dir`, mỗi thư mục `python_path`, mỗi mục `required_paths` phải tồn tại; `cache_dir`/`temp_dir` không được là file. Thiếu thì lệnh dừng, mã 1, thông báo nêu tên khóa và đường dẫn thiếu.
+- `required_paths` dùng được `{cache_dir}`, `{downloads_dir}`, `{temp_dir}` (phải được khai). Ví dụ trên: Dependency Walker phải có sẵn khi `downloads = false`, vì Nuitka cần nó ở cuối build.
+- `downloads = false`: không truyền `--assume-yes-for-downloads` và chạy Nuitka với stdin rỗng, nên câu hỏi tải của Nuitka nhận câu trả lời "no": Nuitka không tải, dừng với lỗi khi công cụ đó là bắt buộc. Bỏ trống: như trước (`true`).
+- `env` không nhận các biến đã có khóa riêng (`PYTHONPATH`, `TMP`, `TEMP`, `NUITKA_CACHE_DIR`, `NUITKA_CACHE_DIR_DOWNLOADS`, `NUITKA_UPDATE_CHECK`). Biến không khai giữ giá trị của shell. Lệnh in tên các biến đặt cho Nuitka, không in giá trị.
+
+**Báo cáo build** (`report`, ở `[tool.corekit.build]` cho mọi target hoặc ở từng target): đường dẫn file XML Nuitka ghi (`--report`), dùng được `{target}` và `{mode}` (`fast`/`release`). Báo cáo cũ bị xóa trước khi build; không được đặt trong thư mục kết quả hay `.staging` (báo cáo chứa đường dẫn của máy build). Bỏ trống: không có báo cáo, như trước.
 
 | | Nhanh (`--fast`) | Giao khách (`--release`, mặc định) |
 |---|---|---|

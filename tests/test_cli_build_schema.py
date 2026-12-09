@@ -65,6 +65,103 @@ def test_copy_items_placed_next_to_exe_not_inside(app):
     assert not any("models" in a for a in cmd)
 
 
+MAPPED = """
+[[tool.corekit.build.targets]]
+name = "MyApp"
+datas = [
+    "assets/",
+    { src = "src/pkg/resources/ui", dest = "src/ui" },
+    { src = "templates/label.prn", dest = "print\\\\label.prn" },
+]
+copy = [
+    "config/printers.toml",
+    { src = "models/seg_openvino_model", dest = "models/seg" },
+    { src = "deploy/special_price.txt", dest = "special_price.txt" },
+]
+"""
+
+
+@pytest.fixture
+def mapped_app(tmp_path, monkeypatch):
+    root = write_app(tmp_path / "mapped", MAPPED)
+    for folder in ("assets", "src/pkg/resources/ui", "templates", "config", "models/seg_openvino_model", "deploy"):
+        (root / folder).mkdir(parents=True)
+    (root / "src/pkg/resources/ui/main.ui").write_text("<ui/>", encoding="utf-8")
+    (root / "templates/label.prn").write_bytes(b"prn")
+    (root / "config/printers.toml").write_text("ip = '1.2.3.4'\n", encoding="utf-8")
+    (root / "models/seg_openvino_model/model.xml").write_text("<net/>", encoding="utf-8")
+    (root / "deploy/special_price.txt").write_text("0", encoding="utf-8")
+    monkeypatch.chdir(root)
+    return root
+
+
+def test_datas_destination_can_be_set(mapped_app):
+    env = FakeEnv()
+    assert main(["build", "--fast"], env.ports) == 0
+
+    (cmd,) = env.nuitka_calls
+    root = mapped_app
+    assert f"--include-data-dir={root / 'assets'}=assets" in cmd
+    assert f"--include-data-dir={root / 'src/pkg/resources/ui'}=src/ui" in cmd
+    assert f"--include-data-files={root / 'templates/label.prn'}=print/label.prn" in cmd
+
+
+def test_copy_destination_can_be_set(mapped_app):
+    env = FakeEnv()
+    assert main(["build", "--release"], env.ports) == 0
+
+    out = mapped_app / "build" / "release" / "MyApp"
+    assert (out / "config" / "printers.toml").is_file()
+    assert (out / "models" / "seg" / "model.xml").read_text(encoding="utf-8") == "<net/>"
+    assert not (out / "models" / "seg_openvino_model").exists()
+    assert (out / "special_price.txt").read_text(encoding="utf-8") == "0"
+    assert not (out / "deploy").exists()
+
+
+@pytest.mark.parametrize(
+    "item, expected",
+    [
+        ('{ src = "assets/", dest = "C:/x" }', "dest"),
+        ('{ src = "assets/", dest = "/x" }', "dest"),
+        ('{ src = "assets/", dest = "../x" }', "dest"),
+        ('{ src = "assets/", dest = "." }', "dest"),
+        ('{ src = "assets/" }', "dest"),
+        ('{ dest = "x" }', "src"),
+        ('{ src = "assets/", dest = "x", mode = "copy" }', "mode"),
+        ("1", "copy"),
+    ],
+)
+def test_invalid_mapping_is_error(tmp_path, monkeypatch, item, expected):
+    root = write_app(tmp_path / "a", f'[[tool.corekit.build.targets]]\nname = "A"\ncopy = [{item}]\n')
+    (root / "assets").mkdir()
+    monkeypatch.chdir(root)
+    env = FakeEnv()
+    assert main(["build", "--fast"], env.ports) == 1
+    assert expected in env.output
+    assert env.nuitka_calls == []
+
+
+@pytest.mark.parametrize(
+    "field, item",
+    [
+        ("copy", '".env"'),
+        ("datas", '"config/.env"'),
+        ("copy", '{ src = "config/app.env.txt", dest = ".env" }'),
+        ("copy", '{ src = "config/app.env.txt", dest = "logs/app.txt" }'),
+    ],
+)
+def test_env_file_and_runtime_folder_refused_as_source_or_destination(tmp_path, monkeypatch, field, item):
+    root = write_app(tmp_path / "a", f'[[tool.corekit.build.targets]]\nname = "A"\n{field} = [{item}]\n')
+    (root / "config").mkdir()
+    (root / "config" / ".env").write_text("SECRET=real\n", encoding="utf-8")
+    (root / "config" / "app.env.txt").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(root)
+    env = FakeEnv()
+    assert main(["build", "--fast"], env.ports) == 1
+    assert field in env.output
+    assert env.nuitka_calls == []
+
+
 def test_onefile_target_ends_up_in_its_own_folder(tmp_path, monkeypatch):
     root = write_app(
         tmp_path / "tool",
