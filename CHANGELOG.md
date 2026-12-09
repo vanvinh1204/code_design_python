@@ -11,6 +11,28 @@ và quy chuẩn [Semantic Versioning](https://semver.org/lang/vi/).
 
 ---
 
+## [0.9.0] - 2026-12-09
+
+Sửa các thiếu sót của `corekit build` mà app bãi xe và app hóa đơn của `alpr_project` vấp phải khi thử Nuitka. App khai toàn bộ điều kiện build trong `pyproject.toml`, không phải đặt biến môi trường trong shell. README mục 2.9 có ví dụ đầy đủ.
+
+### Đã thêm (Added)
+- **`[tool.corekit.build.nuitka]`**: môi trường của máy build cho tiến trình Nuitka, mọi khóa tùy chọn; đường dẫn tương đối tính từ thư mục app.
+  - `cache_dir` → `NUITKA_CACHE_DIR`, `temp_dir` → `TMP` và `TEMP` (corekit tạo thư mục khi thiếu); `downloads_dir` → `NUITKA_CACHE_DIR_DOWNLOADS` (thư mục công cụ tải sẵn, phải tồn tại); `update_check = false` → `NUITKA_UPDATE_CHECK=never`; `python_path` → `PYTHONPATH` (thay hẳn giá trị của shell, mỗi thư mục phải tồn tại); `env` cho các biến khác (không nhận biến đã có khóa riêng).
+  - `required_paths`: các file/thư mục phải có trước khi build, dùng được `{cache_dir}`, `{downloads_dir}`, `{temp_dir}` (ví dụ `"{downloads_dir}/depends/x86_64/depends.exe"`).
+  - Kiểm trước khi gọi Nuitka cho bất kỳ target nào (và ở `corekit release` trước khi đổi version): thiếu thứ đã khai là bắt buộc thì lệnh dừng, mã 1, thông báo nêu tên khóa và đường dẫn thiếu. Khóa lạ hoặc sai kiểu cũng dừng.
+  - Lệnh in tên các biến đặt cho Nuitka, không in giá trị.
+- **`downloads = false`** (trong `[tool.corekit.build.nuitka]`): không truyền `--assume-yes-for-downloads` và chạy Nuitka với stdin từ thiết bị rỗng, nên Nuitka không tự tải công cụ (câu hỏi tải nhận câu trả lời "no"). Mặc định vẫn `true` như trước.
+- **Đổi đích của `datas` và `copy`**: mỗi phần tử là chuỗi (như trước, đích = đường dẫn nguồn) hoặc bảng `{ src = "...", dest = "..." }`; `dest` tương đối, nằm trong thư mục kết quả (không tuyệt đối, không `..`).
+- **Báo cáo build** `report`: ở `[tool.corekit.build]` (mọi target) hoặc ở từng target (thay cho cái chung); truyền `--report=<file>` cho Nuitka, dùng được `{target}` và `{mode}`. Báo cáo cũ bị xóa trước khi build; không được nằm trong thư mục kết quả hay `.staging`. Bỏ trống thì không có báo cáo như trước.
+- Cổng `Ports.run` nhận thêm từ khóa `env` (biến đặt chồng lên môi trường kế thừa) và `no_input` (stdin rỗng). `corekit build` chỉ truyền hai từ khóa này khi app khai `[tool.corekit.build.nuitka]`, nên cổng giả viết cho bản cũ vẫn chạy với cấu hình cũ.
+
+### Thay đổi (Changed) — hành vi khác bản 0.8.0
+- **Chế độ Giao khách (`corekit build --release`, và bước build của `corekit release`) không còn chép `.env` của app vào `build/release/<name>/`**; luôn chép `.env.example` (thiếu thì cảnh báo). Muốn chạy thử bản Giao khách ngay trong thư mục build thì tạo `.env` ở đó bằng tay. Chế độ Nhanh giữ như cũ. Zip của `corekit release` không đổi (vốn đã không có `.env`).
+- `datas`/`copy` từ chối `.env` (ở nguồn hoặc đích) và thư mục runtime ở đích (trước đây chỉ kiểm nguồn). Không app nào đã biết dùng các giá trị này.
+- `BuildTarget.datas`/`BuildTarget.copy` (API nội bộ của CLI) là bộ `PathMapping(src, dest)` thay cho chuỗi.
+
+---
+
 ## [0.8.0] - 2026-12-07
 
 ### Đã thêm (Added)
